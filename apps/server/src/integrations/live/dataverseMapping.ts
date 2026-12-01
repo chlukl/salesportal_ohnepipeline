@@ -92,6 +92,7 @@ export const LEAD_SELECT = [
   'address1_stateorprovince',
   'createdon',
   'modifiedon',
+  'kls_letzter_kontakt', // FixCRMSolution (V2.5)
   '_parentaccountid_value',
 ];
 
@@ -272,6 +273,7 @@ export function mapLeadRecord(row: DvRow): LeadRecord & { domain: string | null 
     address1_stateorprovince: str(row.address1_stateorprovince),
     createdon: iso(row.createdon) ?? new Date(0).toISOString(),
     modifiedon: iso(row.modifiedon) ?? new Date(0).toISOString(),
+    kls_letzter_kontakt: iso(row.kls_letzter_kontakt),
     parentaccountid: lookupId(row, 'parentaccountid'),
     domain: domainOf(websiteurl, emailaddress1),
   };
@@ -317,6 +319,7 @@ export function phonecallDurationSec(row: DvRow): number | null {
 export function mapPhonecallItem(row: DvRow): TimelineItem {
   const item = baseItem(row, 'phonecall');
   item.at = iso(row.actualstart) ?? iso(row.createdon) ?? item.at;
+  item.endedAt = iso(row.actualend);
   item.text = str(row.description);
   item.direction = direction(row.directioncode);
   item.durationSec = phonecallDurationSec(row);
@@ -330,6 +333,7 @@ export function mapEmailItem(row: DvRow, campaignSenderIds: Set<string>): Timeli
   item.at = iso(row.senton) ?? iso(row.actualend) ?? iso(row.createdon) ?? item.at;
   item.text = htmlToText(str(row.description));
   item.direction = direction(row.directioncode);
+  item.senderEmail = str(row.sender);
   const createdBy = lookupId(row, 'createdby');
   const owner = lookupId(row, 'ownerid');
   item.isCampaign = (!!createdBy && campaignSenderIds.has(createdBy)) || (!!owner && campaignSenderIds.has(owner));

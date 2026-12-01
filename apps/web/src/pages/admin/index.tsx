@@ -9,6 +9,7 @@ import { useAuth } from '@/app/auth';
 import { useShortcut } from '@/app/shortcuts';
 import { Badge, PageHeader, Tabs } from '@/components/ui';
 import { BookingRulesTab, ConnectionsTab, SettingsTab } from './ConfigTabs';
+import { LastContactTab } from './LastContactTab';
 import { AuditTab, ErrorsTab } from './LogTabs';
 import { RolesTab } from './RolesTab';
 import { RulesTab } from './RulesTab';
@@ -21,6 +22,7 @@ const TABS = [
   { id: 'einwaende', label: 'Einwände', Component: ObjectionsTab },
   { id: 'terminregeln', label: 'Terminregeln', Component: BookingRulesTab },
   { id: 'einstellungen', label: 'Einstellungen', Component: SettingsTab },
+  { id: 'letzter-kontakt', label: 'Letzter Kontakt', Component: LastContactTab },
   { id: 'verbindungen', label: 'Verbindungen', Component: ConnectionsTab },
   { id: 'protokoll', label: 'Protokoll', Component: AuditTab },
   { id: 'fehler', label: 'Fehler', Component: ErrorsTab },

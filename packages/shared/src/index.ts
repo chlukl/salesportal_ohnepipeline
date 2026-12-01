@@ -9,3 +9,4 @@ export * from './scheduling';
 export * from './time';
 export * from './assessment';
 export * from './contacts';
+export * from './lastContact';

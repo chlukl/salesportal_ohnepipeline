@@ -2,8 +2,10 @@
  * «Echter Kontakt» and campaign lock (INTENT 5).
  *
  * Real contact = call where someone was reached (`kls_anrufergebnis` except «Nicht erreicht» / «Falsche Nummer»),
- * note with text (portal notes «Sales-Portal: …» do not count), sent mail, appointment.
- * Older calls without result count if they lasted ≥ 4 minutes.
+ * note with text (portal notes «Sales-Portal: …» and pipeline notes do not count), sent personal mail, mail received
+ * from the lead (V2.5), appointment that took place. Older calls without result count if they lasted ≥ 4 minutes.
+ * Point in time: call = end, mail = sent/received, appointment = start, note = created on.
+ * The newest one is stored in the lead field `kls_letzter_kontakt` (V2.5, `lastContactSync.ts`).
  *
  * Campaign leads are hidden from the call list until 3 months without campaign activity: sent campaign mail, click,
  * reply, call, note with text, appointment. Opens alone do not count (unreliable tracking).
@@ -25,6 +27,11 @@ import type {
 } from './types';
 
 export const PORTAL_NOTE_PREFIX = 'Sales-Portal:';
+/**
+ * Notes written by the pipeline (Lead-Bereinigung, Kontakt-Research, Divendo, BC/NAV-Research, backfilled call status).
+ * Matched case-insensitively in the subject and the first line of the note.
+ */
+export const PIPELINE_NOTE_MARKERS = ['Lead-Bereinigung', 'Kontakt-Research', 'Divendo-Coldcall', 'Research BC/NAV', 'Anrufstatus nachgetragen'];
 export const LEGACY_CALL_MIN_SECONDS = 4 * 60;
 export const CAMPAIGN_LOCK_MONTHS = 3;
 
@@ -43,10 +50,34 @@ export interface ContactActivity {
   statecode: number;
   ownerName?: string | null;
   scheduledStart?: IsoDateTime | null;
+  /** Phone call end (`actualend`); the call counts at its end. */
+  endedAt?: IsoDateTime | null;
+  /** Sender address of a mail (incoming mails count only from the lead's address, when both are known). */
+  senderEmail?: string | null;
+}
+
+export interface RealContactOptions {
+  /** `emailaddress1` of the lead: an incoming mail counts only when it comes from this address (if both are known). */
+  leadEmail?: string | null;
 }
 
 export function isPortalNote(text: string | null | undefined): boolean {
   return (text ?? '').trimStart().startsWith(PORTAL_NOTE_PREFIX);
+}
+
+/** Note written by the pipeline (marker in the subject or the first line). */
+export function isPipelineNote(text: string | null | undefined, subject?: string | null): boolean {
+  const firstLine = (text ?? '').trimStart().split('\n')[0] ?? '';
+  const head = `${subject ?? ''} ${firstLine}`.toLowerCase();
+  return PIPELINE_NOTE_MARKERS.some((m) => head.includes(m.toLowerCase()));
+}
+
+/** Lower-cased mail address (`Name <a@b.ch>` → `a@b.ch`), or null. */
+export function normalizeEmail(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const m = /<([^>]+)>/.exec(value);
+  const addr = (m ? m[1] : value).trim().toLowerCase();
+  return addr.includes('@') ? addr : null;
 }
 
 function hasText(text: string | null | undefined): boolean {
@@ -57,9 +88,13 @@ function toTime(iso: string | null | undefined): number {
   return iso ? new Date(iso).getTime() : Number.NaN;
 }
 
-/** Point in time that counts for an activity (appointments: start). */
-function activityTime(a: ContactActivity): number {
+/** Point in time that counts for an activity (calls: end, appointments: start). */
+export function activityTime(a: ContactActivity): number {
   if (a.type === 'appointment' && a.scheduledStart) return toTime(a.scheduledStart);
+  if (a.type === 'phonecall') {
+    if (a.endedAt) return toTime(a.endedAt);
+    if (a.durationSec != null && a.durationSec > 0) return toTime(a.at) + a.durationSec * 1000;
+  }
   return toTime(a.at);
 }
 
@@ -67,17 +102,24 @@ function activityTime(a: ContactActivity): number {
  * Does this activity count as a real contact?
  * `now` is needed so future appointments do not count yet.
  */
-export function isRealContactActivity(a: ContactActivity, now: Date = new Date()): boolean {
+export function isRealContactActivity(a: ContactActivity, now: Date = new Date(), options: RealContactOptions = {}): boolean {
   if (a.statecode === 2) return false; // cancelled
   switch (a.type) {
     case 'phonecall':
       if (a.resultCode != null) return !NOT_REACHED_RESULT_CODES.includes(a.resultCode);
       return (a.durationSec ?? 0) >= LEGACY_CALL_MIN_SECONDS;
     case 'note':
-      return hasText(a.text) && !isPortalNote(a.text);
-    case 'email':
-      // Sent by us (personal mail). Automated campaign mails count for the campaign lock, not as real contact.
-      return a.direction === 'outgoing' && !a.isCampaign;
+      return hasText(a.text) && !isPortalNote(a.text) && !isPipelineNote(a.text, a.subject);
+    case 'email': {
+      // Sent by us (personal mail). Automated campaign / mass mails count for the campaign lock, not as real contact.
+      if (a.direction === 'outgoing') return !a.isCampaign;
+      if (a.direction !== 'incoming') return false;
+      // Reply of the customer: from the lead's address when both are known (bounces, auto-mails of tools do not count).
+      const lead = normalizeEmail(options.leadEmail);
+      const sender = normalizeEmail(a.senderEmail);
+      if (lead && sender) return lead === sender;
+      return !a.isCampaign;
+    }
     case 'appointment':
       return activityTime(a) <= now.getTime();
     default:
@@ -86,10 +128,11 @@ export function isRealContactActivity(a: ContactActivity, now: Date = new Date()
 }
 
 /** Latest real contact of a lead (or null = never). */
-export function lastRealContact(activities: ContactActivity[], now: Date = new Date()): RealContact | null {
+export function lastRealContact(activities: ContactActivity[], now: Date = new Date(), options: RealContactOptions = {}): RealContact | null {
   let best: ContactActivity | null = null;
   for (const a of activities) {
-    if (!isRealContactActivity(a, now)) continue;
+    if (!isRealContactActivity(a, now, options)) continue;
+    if (activityTime(a) > now.getTime()) continue;
     if (!best || activityTime(a) > activityTime(best)) best = a;
   }
   if (!best) return null;

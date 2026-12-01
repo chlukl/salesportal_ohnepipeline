@@ -17,7 +17,14 @@ import {
   isRealContactActivity,
   nextAttemptAfterNotReached,
   RESULT_GROUP_CODES,
+  contactPauseUntil,
+  isLaterContact,
+  LAST_CONTACT_FIELD,
   lastRealContact,
+  matchesLastContactFilter,
+  normalizeEmail,
+  type LeadContactState,
+  type SyncActivity,
   nationalDigits,
   normalizePhone,
   normalizeRecordPhones,
@@ -46,7 +53,7 @@ import {
   type TimelineItem,
 } from '@sales-portal/shared';
 import { randomUUID } from 'node:crypto';
-import { and, eq, inArray, type InferSelectModel } from 'drizzle-orm';
+import { and, eq, gt, inArray, type InferSelectModel } from 'drizzle-orm';
 import { audit } from '../../lib/audit';
 import { notFound } from '../../lib/errors';
 import { getSetting } from '../../lib/settings';
@@ -145,7 +152,7 @@ export class MockCrmAdapter implements CrmAdapter {
     return { leads, activitiesByLead, openTasksByLead, accounts: new Map(accounts.map((a) => [a.accountid, a])), users, campaignLockMonths, divendoLockMonths };
   }
 
-  private toTimelineItem(a: ActivityRow, users: Map<string, CrmUser>): TimelineItem {
+  private toTimelineItem(a: ActivityRow, users: Map<string, CrmUser>, leadEmail?: string | null): TimelineItem {
     const at = a.activitytype === 'appointment' ? (a.scheduledstart ?? a.actualstart ?? a.createdon) : (a.actualstart ?? a.createdon);
     const item: TimelineItem = {
       id: a.activityid,
@@ -174,8 +181,10 @@ export class MockCrmAdapter implements CrmAdapter {
       scheduledStart: iso(a.scheduledstart),
       scheduledEnd: iso(a.scheduledend),
       statecode: a.statecode,
+      endedAt: a.activitytype === 'phonecall' ? iso(a.actualend) : null,
+      senderEmail: a.activitytype === 'email' ? a.fromText : null,
     };
-    item.isRealContact = isRealContactActivity(item, this.deps.now());
+    item.isRealContact = isRealContactActivity(item, this.deps.now(), { leadEmail: leadEmail ?? null });
     return item;
   }
 
@@ -196,7 +205,7 @@ export class MockCrmAdapter implements CrmAdapter {
 
   private toLead(row: LeadRow, ds: Dataset): Lead {
     const now = this.deps.now();
-    const activities = (ds.activitiesByLead.get(row.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users));
+    const activities = (ds.activitiesByLead.get(row.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users, row.emailaddress1));
     const campaignMails = (ds.activitiesByLead.get(row.leadid) ?? []).filter((a) => a.isCampaign).map((a) => this.toCampaignMail(a));
     const campaign = computeCampaignStatus({
       inCampaign: !!row.campaignName,
@@ -258,8 +267,11 @@ export class MockCrmAdapter implements CrmAdapter {
       address1_stateorprovince: row.address1_stateorprovince,
       createdon: row.createdon.toISOString(),
       modifiedon: row.modifiedon.toISOString(),
+      kls_letzter_kontakt: iso(row.kls_letzter_kontakt),
       parentaccountid: row.parentaccountid,
     };
+    const lastContact = lastRealContact(activities, now, { leadEmail: row.emailaddress1 });
+    const nextDueAt = nextDue != null ? new Date(nextDue).toISOString() : null;
     return {
       ...record,
       grade: gradeFromScore(row.kls_leadscore),
@@ -271,10 +283,14 @@ export class MockCrmAdapter implements CrmAdapter {
       domain: row.domain,
       campaign,
       divendo,
-      lastRealContact: lastRealContact(activities, now),
+      lastRealContact: lastContact,
+      contactPauseUntil: contactPauseUntil(
+        { lastContactAt: record.kls_letzter_kontakt ?? lastContact?.at ?? null, lastResultCode: lastContact?.resultCode ?? null, nextDueAt, kls_callstatus: row.kls_callstatus },
+        now,
+      ),
       assessment: parseAssessment(row.kls_ki_bewertung),
       exclusions: callListExclusions(record, campaign, account ? { isCustomer: account.isCustomer } : null, divendo),
-      nextDueAt: nextDue != null ? new Date(nextDue).toISOString() : null,
+      nextDueAt,
       nextAttemptAt: nextAttemptFor(row.kls_callstatus, activities),
     };
   }
@@ -286,7 +302,7 @@ export class MockCrmAdapter implements CrmAdapter {
   async listLeads(query: LeadQuery): Promise<Paged<Lead>> {
     const ds = await this.loadDataset();
     // Company contacts are computed over ALL leads (incl. hidden «Zweitkontakt») before filtering.
-    const activities = new Map(ds.leads.map((r) => [r.leadid, (ds.activitiesByLead.get(r.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users))]));
+    const activities = new Map(ds.leads.map((r) => [r.leadid, (ds.activitiesByLead.get(r.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users, r.emailaddress1))]));
     const all = withCompanyContacts(
       ds.leads.map((r) => this.toLead(r, ds)),
       activities,
@@ -520,6 +536,16 @@ export class MockCrmAdapter implements CrmAdapter {
     for (const op of changeSet.operations) {
       await run(op.id, 'field', async () => {
         if (op.entity !== 'lead') throw new Error(`Feld auf ${op.entity} wird nicht unterstützt`);
+        if (op.field === LAST_CONTACT_FIELD) {
+          // «Letzter Kontakt»: only forward – a later CRM value is kept (V2.5).
+          const [row] = await this.db.select({ v: mockCrmLeads.kls_letzter_kontakt }).from(mockCrmLeads).where(eq(mockCrmLeads.leadid, op.entityId));
+          if (!row) throw new Error('Lead nicht gefunden');
+          if (op.mode === 'set_if_later' && !isLaterContact(op.newValue, row.v)) return null;
+          const value = typeof op.newValue === 'string' ? new Date(op.newValue) : null;
+          if (value && Number.isNaN(value.getTime())) throw new Error('Letzter Kontakt: ungültiges Datum');
+          await this.db.update(mockCrmLeads).set({ kls_letzter_kontakt: value, modifiedon: now }).where(eq(mockCrmLeads.leadid, op.entityId));
+          return null;
+        }
         if (!LEAD_WRITABLE.has(op.field as keyof LeadRecord)) throw new Error(`Feld ${op.field} ist nicht beschreibbar`);
         const [row] = await this.db.select().from(mockCrmLeads).where(eq(mockCrmLeads.leadid, op.entityId));
         if (!row) throw new Error('Lead nicht gefunden');
@@ -932,6 +958,57 @@ export class MockCrmAdapter implements CrmAdapter {
       campaigns: uniq(leads.map((l) => l.campaignName)),
     };
   }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // «Letzter Kontakt» sync (V2.5)
+  // -------------------------------------------------------------------------------------------------------------------
+
+  async listContactSyncActivities(scope: { since: string }): Promise<SyncActivity[]> {
+    const users = await this.loadUsers();
+    const rows = await this.db.select().from(mockCrmActivities).where(gt(mockCrmActivities.modifiedon, new Date(scope.since)));
+    return rows
+      .filter((r) => r.regardingLeadId || (r.activitytype === 'email' && r.direction === 'incoming'))
+      .map((r) => ({ ...this.toTimelineItem(r, users), leadId: r.regardingLeadId }));
+  }
+
+  async listLeadContactStates(scope: { leadIds?: string[]; emails?: string[] }): Promise<LeadContactState[]> {
+    const ids = new Set(scope.leadIds ?? []);
+    const emails = new Set((scope.emails ?? []).map((e) => normalizeEmail(e)).filter((e): e is string => !!e));
+    if (!ids.size && !emails.size) return [];
+    const all = await this.db
+      .select({
+        leadid: mockCrmLeads.leadid,
+        companyname: mockCrmLeads.companyname,
+        firstname: mockCrmLeads.firstname,
+        lastname: mockCrmLeads.lastname,
+        emailaddress1: mockCrmLeads.emailaddress1,
+        statecode: mockCrmLeads.statecode,
+        kls_letzter_kontakt: mockCrmLeads.kls_letzter_kontakt,
+      })
+      .from(mockCrmLeads);
+    return all
+      .filter((l) => ids.has(l.leadid) || emails.has(normalizeEmail(l.emailaddress1) ?? ''))
+      .map((l) => ({
+        leadid: l.leadid,
+        companyname: l.companyname,
+        fullname: [l.firstname, l.lastname].filter(Boolean).join(' ') || null,
+        emailaddress1: l.emailaddress1,
+        statecode: l.statecode,
+        kls_letzter_kontakt: iso(l.kls_letzter_kontakt),
+      }));
+  }
+
+  async writeLastContact(leadId: string, value: string): Promise<{ written: boolean; crmValue: string | null }> {
+    const [row] = await this.db.select({ v: mockCrmLeads.kls_letzter_kontakt }).from(mockCrmLeads).where(eq(mockCrmLeads.leadid, leadId));
+    if (!row) throw notFound('Lead nicht gefunden');
+    const current = iso(row.v);
+    if (!isLaterContact(value, current)) return { written: false, crmValue: current };
+    await this.db
+      .update(mockCrmLeads)
+      .set({ kls_letzter_kontakt: new Date(value), modifiedon: this.deps.now() })
+      .where(eq(mockCrmLeads.leadid, leadId));
+    return { written: true, crmValue: value };
+  }
 }
 
 
@@ -1040,10 +1117,11 @@ export function matchesQuery(lead: Lead, q: LeadQuery, now: Date): boolean {
   if (q.ratingCategories?.length && (lead.kls_rating_category == null || !q.ratingCategories.includes(lead.kls_rating_category)))
     return false;
   if (q.statusCodes?.length && !q.statusCodes.includes(lead.statuscode)) return false;
-  if (q.noContactSinceDays != null && lead.lastRealContact) {
-    const days = (now.getTime() - Date.parse(lead.lastRealContact.at)) / 86_400_000;
+  if (q.noContactSinceDays != null && lead.kls_letzter_kontakt) {
+    const days = (now.getTime() - Date.parse(lead.kls_letzter_kontakt)) / 86_400_000;
     if (days < q.noContactSinceDays) return false;
   }
+  if (q.lastContact && !matchesLastContactFilter(lead.kls_letzter_kontakt, q.lastContact, now)) return false;
   if (q.subjects?.length && !q.subjects.includes(lead.subject ?? '')) return false;
   if (q.leadSources?.length && (lead.leadsourcecode == null || !q.leadSources.includes(lead.leadsourcecode))) return false;
   if (q.leadSupport?.length && (lead.kls_lead_support == null || !q.leadSupport.includes(lead.kls_lead_support))) return false;
@@ -1106,7 +1184,7 @@ export function sortLeads(leads: Lead[], sort: NonNullable<LeadQuery['sort']>, d
         r = nullsLast(a.numberofemployees, b.numberofemployees, (x, y) => x - y);
         break;
       case 'lastRealContact':
-        r = nullsLast(a.lastRealContact?.at ?? null, b.lastRealContact?.at ?? null, (x, y) => x.localeCompare(y));
+        r = nullsLast(a.kls_letzter_kontakt, b.kls_letzter_kontakt, (x, y) => Date.parse(x) - Date.parse(y));
         break;
       case 'nextDueAt':
         r = nullsLast(a.nextDueAt, b.nextDueAt, (x, y) => x.localeCompare(y));

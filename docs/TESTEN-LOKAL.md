@@ -26,7 +26,26 @@ Demo-Daten zurücksetzen: Server stoppen, Ordner `apps/server/data/pglite` lösc
 
 Punkte mit **(neu V2.3)** prüfen gezielt die Änderungen der letzten Version.
 
-#### Neu in V2.4 (zuerst testen)
+#### Neu in V2.5: Feld «Letzter Kontakt» (zuerst testen)
+
+Vorher Demo-Daten zurücksetzen (siehe oben). Das Feld wird nicht rückwirkend gesetzt: In frischen Demo-Daten ist es überall leer und füllt sich erst mit neuen Kontakten.
+
+- [ ] Anrufliste → Spalte «Letzter Kontakt» zeigt bei allen Leads «–» (Tooltip: seit Einführung kein Kontakt erfasst)
+- [ ] Lead mit Ergebnis anrufen (z. B. «Mail mit Infos gewünscht») → in der Vorschau alt → neu steht «Letzter Kontakt → <jetzt>» → Freigeben → in der Anrufliste Datum und «heute», im Arbeitsplatz «Vorgeschichte»: «Letzter Kontakt <heute> (…): …»
+- [ ] Lead «Nicht erreicht» → «Letzter Kontakt» bleibt unverändert
+- [ ] Use-Case-Mail oder 3 Vorschläge senden → Feld = Sendezeit
+- [ ] Arbeitsplatz eines Leads mit leerem Feld, aber älteren Anrufen → «Vorgeschichte» zeigt weiterhin den letzten Kontakt aus den Aktivitäten; «Kontaktpause bis …» wie bisher
+- [ ] Weitere Filter › «Letzter Kontakt: in den letzten 30 Tagen» → nur die eben angerufenen Leads; «leer» → alle übrigen; Filter speichern und wieder anwenden
+- [ ] Als Lukas: Admin › «Letzter Kontakt» → «Nächtlicher Abgleich: aktiv seit …» (Startpunkt, spätestens 15 Minuten nach dem Start des Portals), Lauf «Startpunkt (nichts nachgetragen)»
+- [ ] «Abgleich jetzt» → neuer Lauf «Abgleich seit …», zählt nur Aktivitäten seit dem letzten Lauf; jeder geschriebene Wert steht im Protokoll
+
+Sandbox (Live-CRM, nach dem Einrichten weiter unten). Abnahme:
+- [ ] Anruf «Nicht erreicht» → Feld unverändert · Anruf «Verbunden» mit Ergebnis → Feld = Anrufzeit, sichtbar in der CRM-Ansicht «Anrufliste nach Lead-Score»
+- [ ] Kunde antwortet per Mail ohne Bezug → nach dem nächtlichen Abgleich (oder «Abgleich jetzt») gesetzt · Lemlist-Kampagnen-Mail → unverändert
+- [ ] Älteren Kontakt nachträglich erfassen (Notiz, deren «Erstellt am» älter ist) → Feld bleibt auf dem jüngeren Wert
+- [ ] Filter «älter als 90 Tage» im Portal und Spaltenfilter «Älter als 90 Tage» in der CRM-Ansicht liefern dieselben Leads (sinnvoll erst, wenn das Feld seit über 90 Tagen gefüllt wird)
+
+#### Neu in V2.4
 
 Vorher Demo-Daten zurücksetzen (siehe oben): Nur neue Demo-Daten enthalten Divendo-Anrufe und Notizen wie «zuständig ist …».
 

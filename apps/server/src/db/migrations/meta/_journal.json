@@ -22,6 +22,13 @@
       "when": 1796118907944,
       "tag": "0002_burly_gargoyle",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796142032338,
+      "tag": "0003_familiar_aaron_stack",
+      "breakpoints": true
     }
   ]
 }

@@ -92,6 +92,16 @@ describe('lead filter push-down', () => {
     expect(buildLeadFilter({ includeHidden: true, search: '061 123 45' })).toBe('true');
     expect(buildLeadFilter({ includeHidden: true, search: "Müller's" })).toContain("contains(companyname,'Müller''s')");
   });
+
+  it('«Letzter Kontakt» uses the same query functions as the CRM view column filter (V2.5)', () => {
+    expect(buildLeadFilter({ includeHidden: true, lastContact: 'older_90' })).toBe(
+      "Microsoft.Dynamics.CRM.OlderThanXDays(PropertyName='kls_letzter_kontakt',PropertyValue=90)",
+    );
+    expect(buildLeadFilter({ includeHidden: true, lastContact: 'within_30' })).toBe(
+      "Microsoft.Dynamics.CRM.LastXDays(PropertyName='kls_letzter_kontakt',PropertyValue=30)",
+    );
+    expect(buildLeadFilter({ includeHidden: true, lastContact: 'never' })).toBe('kls_letzter_kontakt eq null');
+  });
 });
 
 describe('Dataverse mapping', () => {

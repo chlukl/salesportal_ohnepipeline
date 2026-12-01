@@ -22,7 +22,8 @@ import type { AiDeps } from './common';
 export const VERA_ACTOR_NAME = 'Vera (automatisch)';
 
 /** Lead fields Vera may set on her own (everything else needs a look by Markus). */
-const SAFE_FIELDS = new Set(['kls_rating_category', 'decisionmaker']);
+/** «Letzter Kontakt» only moves forward and comes from the call itself (V2.5). */
+const SAFE_FIELDS = new Set(['kls_rating_category', 'decisionmaker', 'kls_letzter_kontakt']);
 
 export type AutoApplyOutcome = { status: 'applied' } | { status: 'manual'; reason: string } | { status: 'skipped' };
 
