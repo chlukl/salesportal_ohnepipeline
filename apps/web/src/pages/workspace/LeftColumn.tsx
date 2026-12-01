@@ -8,12 +8,13 @@ import {
   formatZurich,
   optionLabel,
   ORG_TYPE_LABELS,
+  STATUS,
   type CompanyPerson,
   type CrmTask,
   type Lead,
   type LeadPhone,
 } from '@sales-portal/shared';
-import { AlertTriangle, Building2, ChevronDown, Globe, Mail, Phone, Smartphone, Sparkles, Users } from 'lucide-react';
+import { AlertTriangle, Building2, ChevronDown, Globe, Mail, Phone, Smartphone, Sparkles, Star, Users } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Badge, Card, cn, GradeBadge } from '@/components/ui';
 
@@ -108,6 +109,8 @@ export function CompanyBlock({ lead }: { lead: Lead }) {
       <div className="mt-2 flex flex-wrap gap-1">
         {lead.campaign.fromCampaign && <Badge tone="info">aus Kampagne</Badge>}
         {lead.campaign.locked && <Badge tone="warning">Kampagne gesperrt bis {lead.campaign.lockedUntil ? formatZurich(lead.campaign.lockedUntil, 'dd.MM.yyyy') : '…'}</Badge>}
+        {lead.divendo?.fromDivendo && <Badge tone="info">von Divendo</Badge>}
+        {lead.divendo?.locked && <Badge tone="warning">Divendo gesperrt bis {lead.divendo.lockedUntil ? formatZurich(lead.divendo.lockedUntil, 'dd.MM.yyyy') : '…'}</Badge>}
         {lead.kls_callstatus && <Badge>{optionLabel('kls_callstatus', lead.kls_callstatus)}</Badge>}
         {lead.kls_rating_category && <Badge variant="outline">{optionLabel('kls_rating_category', lead.kls_rating_category)}</Badge>}
       </div>
@@ -115,10 +118,41 @@ export function CompanyBlock({ lead }: { lead: Lead }) {
   );
 }
 
-export function ContactBlock({ lead, onCall, callDisabled }: { lead: Lead; onCall?: (e164: string) => void; callDisabled?: boolean }) {
+export function ContactBlock({
+  lead,
+  onCall,
+  callDisabled,
+  persons,
+  onOpenPerson,
+}: {
+  lead: Lead;
+  onCall?: (e164: string) => void;
+  callDisabled?: boolean;
+  /** Persons of the company: if another one is the better contact, say so right here (top of the page). */
+  persons?: CompanyPerson[];
+  onOpenPerson?: (leadId: string) => void;
+}) {
   const phones = lead.phones.filter((p) => p.status !== 'empty');
+  const best = persons?.find((p) => p.isBest);
+  const better = best && !best.isCurrent && best.source === 'lead' ? best : null;
   return (
     <Block title="Ansprechperson" icon={Phone}>
+      {better && (
+        <button
+          type="button"
+          onClick={() => onOpenPerson?.(better.id)}
+          disabled={!onOpenPerson}
+          className="mb-2.5 flex w-full items-start gap-1.5 rounded-md border border-success/40 bg-success-subtle px-2 py-1.5 text-left text-xs text-success enabled:hover:border-success"
+          title={[...(better.rating?.reasons ?? []), ...(persons?.find((p) => p.isCurrent)?.rating?.warnings ?? [])].join(' · ')}
+        >
+          <Star className="mt-px size-3.5 shrink-0 fill-current" aria-hidden />
+          <span>
+            <span className="font-semibold">Besser: {better.fullName}</span>
+            {better.jobtitle ? ` · ${better.jobtitle}` : ''}
+            {better.rating?.reasons.length ? <span className="block text-fg-muted">{better.rating.reasons.join(' · ')}</span> : null}
+          </span>
+        </button>
+      )}
       <p className="font-medium text-fg">
         {lead.fullname ?? 'ohne Namen'}
         {lead.decisionmaker && (
@@ -196,6 +230,10 @@ export function AssessmentBlock({ lead }: { lead: Lead }) {
 
 export function PersonsBlock({ persons, onOpen, collapsible = false }: { persons: CompanyPerson[]; onOpen: (leadId: string) => void; collapsible?: boolean }) {
   const others = persons.filter((p) => !p.isCurrent);
+  const current = persons.find((p) => p.isCurrent);
+  const best = persons.find((p) => p.isBest);
+  // Another person is the better contact → always visible, also when the list is folded (Zweitkontakte, INTENT 6.2).
+  const betterOther = best && !best.isCurrent ? best : null;
   // In the call mode the list starts folded (count in the title) – «Da müssen Sie mit Herrn X sprechen» → one click.
   const [open, setOpen] = useState(!collapsible);
   return (
@@ -210,6 +248,28 @@ export function PersonsBlock({ persons, onOpen, collapsible = false }: { persons
         ) : undefined
       }
     >
+      {others.length > 0 && current?.isBest && (
+        <p className="mb-2 flex items-center gap-1.5 text-xs text-success">
+          <Star className="size-3.5 fill-current" aria-hidden /> Diese Person ist der beste Kontakt der Firma
+          {current.rating?.reasons.length ? <span className="text-fg-subtle">· {current.rating.reasons.join(' · ')}</span> : null}
+        </p>
+      )}
+      {betterOther && (
+        <button
+          type="button"
+          disabled={betterOther.source !== 'lead'}
+          onClick={() => betterOther.source === 'lead' && onOpen(betterOther.id)}
+          className="mb-2 w-full rounded-md border border-success/40 bg-success-subtle px-2.5 py-2 text-left text-[13px] enabled:hover:border-success"
+        >
+          <span className="flex items-center gap-1.5 font-medium text-success">
+            <Star className="size-3.5 fill-current" aria-hidden /> Besserer Kontakt: {betterOther.fullName}
+          </span>
+          <span className="block text-xs text-fg-muted">
+            {[betterOther.jobtitle, ...(betterOther.rating?.reasons ?? [])].filter(Boolean).join(' · ')}
+          </span>
+          {current?.rating?.warnings.length ? <span className="block text-xs text-warning">Aktuelle Person: {current.rating.warnings.join(' · ')}</span> : null}
+        </button>
+      )}
       {!open ? (
         <p className="text-[13px] text-fg-subtle">{others.length} weitere Person{others.length === 1 ? '' : 'en'} im CRM</p>
       ) : others.length === 0 ? (
@@ -220,13 +280,17 @@ export function PersonsBlock({ persons, onOpen, collapsible = false }: { persons
             const phone = p.phones.find((x) => x.status === 'ok');
             const body = (
               <>
-                <span className="flex items-center gap-1.5 font-medium text-fg">
+                <span className="flex flex-wrap items-center gap-1.5 font-medium text-fg">
+                  {p.isBest && <Star className="size-3.5 fill-current text-success" aria-label="bester Kontakt" />}
                   {p.fullName}
                   {p.source === 'contact' && <Badge>Kontakt</Badge>}
                   {p.statecode === 2 && <Badge>geschlossen</Badge>}
+                  {p.statuscode === STATUS.SECOND_CONTACT && <Badge variant="outline">Zweitkontakt</Badge>}
                   {p.decisionmaker && <Badge tone="success">Entscheider</Badge>}
                 </span>
                 <span className="block text-xs text-fg-muted">{[p.jobtitle, phone?.display, p.email].filter(Boolean).join(' · ') || CONTACT_ROLE_LABELS[p.contactRole]}</span>
+                {p.rating && p.rating.reasons.length > 0 && <span className="block text-xs text-success">{p.rating.reasons.join(' · ')}</span>}
+                {p.rating && p.rating.warnings.length > 0 && <span className="block text-xs text-warning">{p.rating.warnings.join(' · ')}</span>}
                 {p.lastRealContact && <span className="block text-xs text-fg-subtle">letzter Kontakt {formatZurich(p.lastRealContact.at, 'dd.MM.yyyy')}</span>}
               </>
             );

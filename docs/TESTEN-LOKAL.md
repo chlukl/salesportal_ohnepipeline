@@ -26,6 +26,23 @@ Demo-Daten zurücksetzen: Server stoppen, Ordner `apps/server/data/pglite` lösc
 
 Punkte mit **(neu V2.3)** prüfen gezielt die Änderungen der letzten Version.
 
+#### Neu in V2.4 (zuerst testen)
+
+Vorher Demo-Daten zurücksetzen (siehe oben): Nur neue Demo-Daten enthalten Divendo-Anrufe und Notizen wie «zuständig ist …».
+
+- [ ] Anrufliste als Markus → bei Firmen mit mehreren Leads steht neben der Person ein Kontakt-Zähler (👥 2), beim besten Kontakt mit Stern
+- [ ] Bei einem Lead, der nicht der beste ist → darunter «→ besser: Name (Funktion)»; Tooltip nennt die Gründe. Klick öffnet den besseren Kontakt
+- [ ] Arbeitsplatz eines solchen Leads → oben bei «Ansprechperson» der grüne Hinweis «Besser: …» mit Gründen (z. B. «empfohlen in Notiz bei …»); unten «Personen der Firma» sortiert, mit Stern, Gründen und Warnungen
+- [ ] Den besseren Kontakt öffnen, auch wenn er Statusgrund «Zweitkontakt» hat → «Anrufen» geht (keine Sperre)
+- [ ] Anrufliste → einige Leads mit Abzeichen «von Divendo» (letzte Divendo-Aktivität älter als 3 Monate); Divendo-Leads mit jüngerer Aktivität fehlen
+- [ ] Admin › Einstellungen › «Divendo-Sperre» auf 2 stellen und speichern → in der Anrufliste erscheinen mehr Divendo-Leads
+- [ ] Anruf mit Vera: Anrufen → Verbunden → Notiz «Bitte Unterlagen per Mail» → Aufgelegt → «Vera wertet das Gespräch aus …», nach ca. 15–60 Sek. «Von Vera vorgeschlagen: Mail mit Infos gewünscht», die Gruppe ist schon gewählt
+- [ ] Ein anderes Ergebnis wählen → Hinweis «Vera sieht eher: …» mit «Übernehmen»
+- [ ] Freigeben → nach spätestens einer Minute ist die Analyse ohne Klick ergänzt (Verlauf des Leads: «KI-Zusammenfassung …», Admin › Protokoll: «Vera (automatisch)»); sie erscheint nicht in «Analysen zur Freigabe»
+- [ ] Anruf mit «55 Mitarbeitende» in der Notiz → Analyse bleibt in «Analysen zur Freigabe» mit Grund «Nicht automatisch ergänzt: …», die Vorschläge sind schon angekreuzt
+- [ ] Admin › Einstellungen › «Vera-Analyse automatisch ergänzen» ausschalten → neue Analysen bleiben alle zur Freigabe
+- [ ] Ergebnisgruppen im Gespräch haben Icons; Pendenzen-Reiter und Anrufhistorie zeigen nur Icon + Zahl, der Name steht im Tooltip und beim aktiven Reiter
+
 #### Vorbereitung und Anmeldung
 - [ ] Portal starten und <http://localhost:5173> öffnen → Login-Seite «Als wer möchtest du arbeiten?» mit Lukas, Markus, Manuel und Nico, ohne Passwort
 - [ ] Als Markus anmelden → Startseite ist «Pendenzen»; die Kopfleiste zeigt Anrufstatus «bereit», die Zähler und das Abzeichen «Demo» (Tooltip «Demo-Daten») (neu V2.3)

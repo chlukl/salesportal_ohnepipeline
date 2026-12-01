@@ -170,11 +170,17 @@ export default function HistoryPage() {
       <Tabs
         label="Kategorie"
         className="mb-4"
+        compact
         value={category ?? 'all'}
         onChange={(id) => update({ kategorie: id === 'all' ? null : id })}
         items={[
           { id: 'all', label: 'Alle', count: total },
-          ...CATEGORIES.map((c) => ({ id: c, label: CALL_CATEGORY_LABELS[c].replace(/^./, (s) => s.toUpperCase()), count: data?.counts[c] ?? 0 })),
+          ...CATEGORIES.map((c) => ({
+            id: c,
+            label: CALL_CATEGORY_LABELS[c].replace(/^./, (s) => s.toUpperCase()),
+            count: data?.counts[c] ?? 0,
+            icon: CATEGORY_META[c].icon,
+          })),
         ]}
       />
 

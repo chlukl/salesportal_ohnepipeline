@@ -18,6 +18,7 @@ import type {
   CampaignReactionKind,
   CampaignStatus,
   CrmId,
+  DivendoStatus,
   IsoDateTime,
   LeadRecord,
   RealContact,
@@ -215,12 +216,55 @@ export function computeCampaignStatus(input: CampaignStatusInput): CampaignStatu
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// Divendo lock (Divendo-Coldcall leads only after N months without activity, INTENT 5 V2.4)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const DIVENDO_LOCK_MONTHS = 3;
+
+export interface DivendoStatusInput {
+  isDivendo: boolean;
+  /** Calls, notes, mails, appointments of the lead (same activity rule as the campaign lock). */
+  activities: ContactActivity[];
+  /** Baseline when the lead has no activity at all (lead creation). */
+  createdOn?: IsoDateTime | null;
+  now?: Date;
+  lockMonths?: number;
+}
+
+export function computeDivendoStatus(input: DivendoStatusInput): DivendoStatus {
+  if (!input.isDivendo) return { isDivendo: false, lastActivityAt: null, lockedUntil: null, locked: false, fromDivendo: false };
+  const now = input.now ?? new Date();
+  const lockMonths = input.lockMonths ?? DIVENDO_LOCK_MONTHS;
+  let last = Number.NEGATIVE_INFINITY;
+  for (const a of input.activities) {
+    if (!countsForCampaignLock(a, now)) continue;
+    const t = activityTime(a);
+    if (!Number.isNaN(t) && t <= now.getTime() && t > last) last = t;
+  }
+  if (last === Number.NEGATIVE_INFINITY && input.createdOn) {
+    const t = toTime(input.createdOn);
+    if (!Number.isNaN(t)) last = Math.min(t, now.getTime());
+  }
+  // Nothing known at all → stay locked (Divendo may be working it right now).
+  if (last === Number.NEGATIVE_INFINITY) return { isDivendo: true, lastActivityAt: null, lockedUntil: null, locked: true, fromDivendo: false };
+  const lockedUntil = addMonths(new Date(last), lockMonths);
+  const locked = lockedUntil.getTime() > now.getTime();
+  return {
+    isDivendo: true,
+    lastActivityAt: new Date(last).toISOString(),
+    lockedUntil: lockedUntil.toISOString(),
+    locked,
+    fromDivendo: !locked,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Call-list exclusions (INTENT 5 «Gesperrt / ausgeblendet»)
 // ---------------------------------------------------------------------------------------------------------------------
 
 export const EXCLUSION_LABELS: Record<CallListExclusion, string> = {
   campaign_locked: 'in automatisierter Kampagne (gesperrt)',
-  divendo: 'Divendo-Coldcall',
+  divendo: 'Divendo-Coldcall (gesperrt)',
   second_contact: 'Zweitkontakt',
   closed: 'geschlossen',
   do_not_contact: 'nicht mehr kontaktieren',
@@ -232,10 +276,12 @@ export function callListExclusions(
   lead: Pick<LeadRecord, 'statecode' | 'statuscode' | 'kls_lead_support' | 'donotphone' | 'kls_callstatus'>,
   campaign: Pick<CampaignStatus, 'locked'>,
   account?: { isCustomer: boolean } | null,
+  /** Divendo lock; without it every Divendo lead counts as locked. */
+  divendo?: Pick<DivendoStatus, 'locked'> | null,
 ): CallListExclusion[] {
   const out: CallListExclusion[] = [];
   if (campaign.locked) out.push('campaign_locked');
-  if (lead.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL) out.push('divendo');
+  if (lead.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL && (divendo ? divendo.locked : true)) out.push('divendo');
   if (lead.statuscode === STATUS.SECOND_CONTACT) out.push('second_contact');
   if (lead.statecode !== STATE.OPEN) out.push('closed');
   if (lead.donotphone || lead.kls_callstatus === CALL_STATUS.DO_NOT_CONTACT) out.push('do_not_contact');

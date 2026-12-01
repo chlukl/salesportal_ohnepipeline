@@ -32,8 +32,9 @@ const GRID = 'grid grid-cols-[280px_minmax(0,1fr)_380px] gap-5 2xl:grid-cols-[32
 const GRID_MEETING = 'grid grid-cols-[280px_minmax(0,1fr)_420px] gap-5 2xl:grid-cols-[320px_minmax(0,1fr)_520px]';
 
 /**
- * Why the lead must not be called now (INTENT 5): campaign lock, Divendo, Zweitkontakt, gleiche Domain, bestehende
- * Firma (owner named), geschlossen. «Nicht mehr kontaktieren» has its own block (donotphone). Empty → callable.
+ * Why the lead must not be called now (INTENT 5): campaign lock, Divendo, gleiche Domain, bestehende Firma (owner
+ * named), geschlossen. «Nicht mehr kontaktieren» has its own block (donotphone). Empty → callable.
+ * «Zweitkontakt» only hides the lead from the call list; opened on purpose it may be called (INTENT 6.2 V2.4).
  */
 export function lockReasons(lead: Pick<Lead, 'campaign' | 'exclusions' | 'ownerName'>): string[] {
   const out: string[] = [];
@@ -45,7 +46,7 @@ export function lockReasons(lead: Pick<Lead, 'campaign' | 'exclusions' | 'ownerN
     );
   }
   for (const e of lead.exclusions) {
-    if (e === 'campaign_locked' || e === 'do_not_contact') continue;
+    if (e === 'campaign_locked' || e === 'do_not_contact' || e === 'second_contact') continue;
     out.push(e === 'existing_account' && lead.ownerName ? `${EXCLUSION_LABELS[e]} – Besitzer: ${lead.ownerName}` : EXCLUSION_LABELS[e]);
   }
   return out;
@@ -310,7 +311,7 @@ export function Workspace({ leadId, embedded }: { leadId: string; embedded?: Wor
           <div className="space-y-4">
             <CheatSheet data={data} />
             <Objections items={data.objections} />
-            <ContactBlock lead={lead} callDisabled />
+            <ContactBlock lead={lead} callDisabled persons={data.persons} onOpenPerson={(pid) => window.open(`/lead/${pid}`, '_blank', 'noopener')} />
             <PersonsBlock persons={data.persons} onOpen={(pid) => window.open(`/lead/${pid}`, '_blank', 'noopener')} collapsible />
             <CampaignMails data={data} />
           </div>
@@ -400,7 +401,13 @@ export function Workspace({ leadId, embedded }: { leadId: string; embedded?: Wor
       <div className={canCall ? GRID : GRID_MEETING}>
         <div className="space-y-4">
           <CompanyBlock lead={lead} />
-          <ContactBlock lead={lead} onCall={callable && phase === 'idle' ? (e164) => startCall(e164) : undefined} callDisabled={!callable || phase !== 'idle'} />
+          <ContactBlock
+            lead={lead}
+            onCall={callable && phase === 'idle' ? (e164) => startCall(e164) : undefined}
+            callDisabled={!callable || phase !== 'idle'}
+            persons={data.persons}
+            onOpenPerson={(pid) => navigate(`/lead/${pid}`)}
+          />
           <AssessmentBlock lead={lead} />
           <TasksBlock tasks={data.openTasks} />
           <CampaignMails data={data} />

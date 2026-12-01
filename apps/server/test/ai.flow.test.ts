@@ -14,6 +14,7 @@ import type { CrmAdapter } from '../src/integrations/crm/types';
 import { createLogger } from '../src/lib/logger';
 import { setSetting } from '../src/lib/settings';
 import { analyzeCallJob, approveAnalysis, countReadyAnalyses, dismissAnalysis, listReviewItems } from '../src/modules/ai/analysis';
+import { manualReason, sweepAutoApply, tryAutoApply, VERA_ACTOR_NAME } from '../src/modules/ai/autoApply';
 import {
   briefingMailJob,
   buildBriefingJob,
@@ -137,10 +138,10 @@ async function insertPhonecall(leadId: string): Promise<string> {
 }
 
 /** Runs the full transcript + analysis flow for a new call and returns the ids. */
-async function analysedCall(opts: { pushed?: boolean } = {}) {
-  const leadId = await insertLead();
+async function analysedCall(opts: { pushed?: boolean; call?: Partial<typeof callSessions.$inferInsert>; lead?: Partial<typeof mockCrmLeads.$inferInsert> } = {}) {
+  const leadId = await insertLead(opts.lead);
   const phonecallId = opts.pushed === false ? null : await insertPhonecall(leadId);
-  const callId = await insertCall(leadId, { crmPhonecallId: phonecallId });
+  const callId = await insertCall(leadId, { crmPhonecallId: phonecallId, ...opts.call });
   const analysisId = (await onCallSessionEnded(deps(), callId))!;
   expect(await fetchTranscriptJob(deps(), analysisId)).toBe('stored');
   expect(await analyzeCallJob(deps(), analysisId, true)).toBe('ready');
@@ -268,6 +269,63 @@ describe('Analysen zur Freigabe', () => {
     const logs = await t.ctx.db.select().from(auditLog).where(eq(auditLog.entityId, analysisId));
     expect(logs.map((l) => l.action)).toContain('ai.analysis_approve');
     await expect(approveAnalysis(deps(), authFor('markus'), analysisId, { acceptOpIds: [], acceptLeadCreate: false })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('Vera ergänzt automatisch, wenn die Analyse zum Ergebnis passt (nur sichere Felder)', async () => {
+    // Vera is done before Markus chose a result (resultGroup still empty); he approves later (the sweep picks it up).
+    const { analysisId, callId, leadId } = await analysedCall({
+      pushed: false,
+      call: { noteDraft: 'Bitte Unterlagen per Mail, dann melden wir uns.', resultGroup: null },
+    });
+    const [ready] = await t.ctx.db.select().from(analyses).where(eq(analyses.id, analysisId));
+    expect(ready.autoApply).toBeNull(); // call result not in the CRM yet → not decided
+    const suggested = (ready.result as { suggestion: { resultGroup: string | null } }).suggestion.resultGroup;
+    expect(suggested).toBeTruthy();
+    // The first draft proposes Vera's result (call status …) – not «safe» while Markus has not chosen.
+    const [draft] = await t.ctx.db.select().from(changeSets).where(eq(changeSets.id, ready.changeSetId!));
+    expect(draft.operations.some((op) => op.field === 'kls_callstatus')).toBe(true);
+
+    // Markus approves the same result Vera suggests → the draft is rebuilt against it and applied without a click.
+    const pc = await insertPhonecall(leadId);
+    await t.ctx.db.update(callSessions).set({ crmPhonecallId: pc, resultGroup: suggested }).where(eq(callSessions.id, callId));
+    expect(await sweepAutoApply(deps())).toBeGreaterThanOrEqual(1);
+
+    const [a] = await t.ctx.db.select().from(analyses).where(eq(analyses.id, analysisId));
+    expect(a).toMatchObject({ status: 'approved', autoApply: 'applied' });
+    expect(applied.at(-1)?.activities[0]).toMatchObject({ action: 'update', activityId: pc });
+    const logs = await t.ctx.db.select().from(auditLog).where(eq(auditLog.entityId, analysisId));
+    expect(logs.find((l) => l.action === 'ai.analysis_approve')?.actorLabel).toBe(VERA_ACTOR_NAME);
+    // Decided once: a second sweep does nothing.
+    expect(await tryAutoApply(deps(), analysisId)).toEqual({ status: 'skipped' });
+  });
+
+  it('Abweichung oder neue Kontaktdaten → bleibt zur Freigabe, mit Grund', async () => {
+    // «55 Mitarbeitende» → field proposal numberofemployees (not a safe field).
+    const { analysisId } = await analysedCall();
+    const [a] = await t.ctx.db.select().from(analyses).where(eq(analyses.id, analysisId));
+    expect(a.status).toBe('ready');
+    expect(a.autoApply).toBe('manual');
+    expect(a.autoApplyNote).toBeTruthy();
+    expect(
+      manualReason({
+        analysis: { ...(a.result as never as object), suggestion: { resultGroup: 'callback', nextStep: null, nextStepDate: null, fields: [], preparationNeeded: false } } as never,
+        callResultGroup: 'info_mail',
+        operations: [],
+        leadCreates: 0,
+        hasUpcomingBooking: false,
+      }),
+    ).toBe('Vera schlägt ein anderes Ergebnis vor');
+  });
+
+  it('Einstellung aus → nichts automatisch', async () => {
+    await setSetting(t.ctx.db, 'ai.autoApplyAnalysis', false, SYSTEM_ACTOR);
+    try {
+      const { analysisId } = await analysedCall({ call: { noteDraft: 'Bitte Unterlagen per Mail.' } });
+      const [a] = await t.ctx.db.select().from(analyses).where(eq(analyses.id, analysisId));
+      expect(a).toMatchObject({ status: 'ready', autoApply: null });
+    } finally {
+      await setSetting(t.ctx.db, 'ai.autoApplyAnalysis', true, SYSTEM_ACTOR);
+    }
   });
 
   it('cannot add to a call whose result is not in the CRM yet', async () => {

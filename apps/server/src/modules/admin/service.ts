@@ -384,6 +384,8 @@ export const adminSettingsSchema = z.strictObject({
   aiMonthlyBudgetUsd: z.number().min(0).max(100_000),
   notReachedMailThreshold: z.strictObject({ attempts: z.number().int().min(1).max(10), withinDays: z.number().int().min(1).max(90) }),
   campaignLockMonths: z.number().int().min(1).max(24),
+  divendoLockMonths: z.number().int().min(1).max(24),
+  autoApplyAnalysis: z.boolean(),
   tasksMaxPerPersonPerDay: z.number().int().min(1).max(20),
   weeklyReportRecipient: email.nullable(),
   weeklyReportSender: email.nullable(),
@@ -397,6 +399,8 @@ export async function getAdminSettings(db: Db): Promise<AdminSettings> {
     aiMonthlyBudgetUsd: s['ai.monthlyBudgetUsd'],
     notReachedMailThreshold: s['calls.notReachedMailThreshold'],
     campaignLockMonths: s['campaign.lockMonths'],
+    divendoLockMonths: s['divendo.lockMonths'],
+    autoApplyAnalysis: s['ai.autoApplyAnalysis'],
     tasksMaxPerPersonPerDay: s['tasks.maxPerPersonPerDay'],
     weeklyReportRecipient: await getExtraSetting(db, 'weeklyReport.recipient'),
     weeklyReportSender: await getExtraSetting(db, 'weeklyReport.sender'),
@@ -412,6 +416,8 @@ export async function updateAdminSettings(db: Db, actor: Actor, patch: Partial<A
   if (changed('aiMonthlyBudgetUsd')) await setSetting(db, 'ai.monthlyBudgetUsd', patch.aiMonthlyBudgetUsd!, actor);
   if (changed('notReachedMailThreshold')) await setSetting(db, 'calls.notReachedMailThreshold', patch.notReachedMailThreshold!, actor);
   if (changed('campaignLockMonths')) await setSetting(db, 'campaign.lockMonths', patch.campaignLockMonths!, actor);
+  if (changed('divendoLockMonths')) await setSetting(db, 'divendo.lockMonths', patch.divendoLockMonths!, actor);
+  if (changed('autoApplyAnalysis')) await setSetting(db, 'ai.autoApplyAnalysis', patch.autoApplyAnalysis!, actor);
   if (changed('tasksMaxPerPersonPerDay')) await setSetting(db, 'tasks.maxPerPersonPerDay', patch.tasksMaxPerPersonPerDay!, actor);
   if (changed('weeklyReportRecipient')) await setExtraSetting(db, 'weeklyReport.recipient', patch.weeklyReportRecipient ?? null, actor);
   if (changed('weeklyReportSender')) await setExtraSetting(db, 'weeklyReport.sender', patch.weeklyReportSender ?? null, actor);

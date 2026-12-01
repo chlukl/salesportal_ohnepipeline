@@ -8,7 +8,9 @@ import {
   callListExclusions,
   classifyJobTitle,
   computeCampaignStatus,
+  computeDivendoStatus,
   employeeBand,
+  LEAD_SUPPORT,
   gradeFromScore,
   CALL_STATUS,
   isPortalNote,
@@ -57,6 +59,7 @@ import {
   mockCrmUsers,
 } from '../../db/schema';
 import type { AdapterDeps } from '../types';
+import { contactNotesOf, rankCompanyPersons, withCompanyContacts } from './companyContacts';
 import type { CrmAdapter, CrmEntity, CrmFilterOptions, CrmUser, PhoneCallPatch } from './types';
 
 type LeadRow = InferSelectModel<typeof mockCrmLeads>;
@@ -77,6 +80,8 @@ interface Dataset {
   users: Map<string, CrmUser>;
   /** Admin setting `campaign.lockMonths` (INTENT 5: default 3 months without activity). */
   campaignLockMonths: number;
+  /** Admin setting `divendo.lockMonths` (INTENT 5 V2.4: default 3 months without activity). */
+  divendoLockMonths: number;
 }
 
 export class MockCrmAdapter implements CrmAdapter {
@@ -104,7 +109,7 @@ export class MockCrmAdapter implements CrmAdapter {
         : []
       : await this.db.select().from(mockCrmLeads);
     const ids = leads.map((l) => l.leadid);
-    const [activities, tasks, accounts, users, campaignLockMonths] = await Promise.all([
+    const [activities, tasks, accounts, users, campaignLockMonths, divendoLockMonths] = await Promise.all([
       leadIds
         ? ids.length
           ? this.db.select().from(mockCrmActivities).where(inArray(mockCrmActivities.regardingLeadId, ids))
@@ -121,6 +126,7 @@ export class MockCrmAdapter implements CrmAdapter {
       this.db.select().from(mockCrmAccounts),
       this.loadUsers(),
       getSetting(this.db, 'campaign.lockMonths'),
+      getSetting(this.db, 'divendo.lockMonths'),
     ]);
     const activitiesByLead = new Map<string, ActivityRow[]>();
     for (const a of activities) {
@@ -136,7 +142,7 @@ export class MockCrmAdapter implements CrmAdapter {
       list.push(t);
       openTasksByLead.set(t.regardingLeadId, list);
     }
-    return { leads, activitiesByLead, openTasksByLead, accounts: new Map(accounts.map((a) => [a.accountid, a])), users, campaignLockMonths };
+    return { leads, activitiesByLead, openTasksByLead, accounts: new Map(accounts.map((a) => [a.accountid, a])), users, campaignLockMonths, divendoLockMonths };
   }
 
   private toTimelineItem(a: ActivityRow, users: Map<string, CrmUser>): TimelineItem {
@@ -201,6 +207,13 @@ export class MockCrmAdapter implements CrmAdapter {
       now,
       lockMonths: ds.campaignLockMonths,
     });
+    const divendo = computeDivendoStatus({
+      isDivendo: row.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL,
+      activities,
+      createdOn: iso(row.createdon),
+      now,
+      lockMonths: ds.divendoLockMonths,
+    });
     const account = row.parentaccountid ? ds.accounts.get(row.parentaccountid) : undefined;
     const phones = normalizeRecordPhones({ telephone1: row.telephone1, mobilephone: row.mobilephone });
     const openTasks = ds.openTasksByLead.get(row.leadid) ?? [];
@@ -257,9 +270,10 @@ export class MockCrmAdapter implements CrmAdapter {
       primaryPhone: pickPrimaryPhone(phones),
       domain: row.domain,
       campaign,
+      divendo,
       lastRealContact: lastRealContact(activities, now),
       assessment: parseAssessment(row.kls_ki_bewertung),
-      exclusions: callListExclusions(record, campaign, account ? { isCustomer: account.isCustomer } : null),
+      exclusions: callListExclusions(record, campaign, account ? { isCustomer: account.isCustomer } : null, divendo),
       nextDueAt: nextDue != null ? new Date(nextDue).toISOString() : null,
       nextAttemptAt: nextAttemptFor(row.kls_callstatus, activities),
     };
@@ -271,7 +285,12 @@ export class MockCrmAdapter implements CrmAdapter {
 
   async listLeads(query: LeadQuery): Promise<Paged<Lead>> {
     const ds = await this.loadDataset();
-    const all = ds.leads.map((r) => this.toLead(r, ds));
+    // Company contacts are computed over ALL leads (incl. hidden «Zweitkontakt») before filtering.
+    const activities = new Map(ds.leads.map((r) => [r.leadid, (ds.activitiesByLead.get(r.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users))]));
+    const all = withCompanyContacts(
+      ds.leads.map((r) => this.toLead(r, ds)),
+      activities,
+    );
     const filtered = all.filter((l) => matchesQuery(l, query, this.deps.now()));
     sortLeads(filtered, query.sort ?? 'score', query.direction, this.deps.now());
     const pageSize = Math.min(Math.max(query.pageSize ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
@@ -303,8 +322,15 @@ export class MockCrmAdapter implements CrmAdapter {
       ? await this.db.select().from(mockCrmLeads).where(eq(mockCrmLeads.domain, current.domain))
       : await this.db.select().from(mockCrmLeads).where(eq(mockCrmLeads.companyname, current.companyname));
     const ds = await this.loadDataset(sameCompany.map((l) => l.leadid));
+    const extra = new Map<string, { notes: string[]; leadscore?: number | null; donotphone?: boolean; callStatus?: number | null }>();
     const leadPersons: CompanyPerson[] = ds.leads.map((row) => {
       const lead = this.toLead(row, ds);
+      extra.set(`lead:${row.leadid}`, {
+        notes: contactNotesOf((ds.activitiesByLead.get(row.leadid) ?? []).map((a) => this.toTimelineItem(a, ds.users))),
+        leadscore: row.kls_leadscore,
+        donotphone: row.donotphone,
+        callStatus: row.kls_callstatus,
+      });
       return {
         source: 'lead',
         id: row.leadid,
@@ -339,7 +365,7 @@ export class MockCrmAdapter implements CrmAdapter {
       decisionmaker: null,
       lastRealContact: null,
     }));
-    return [...leadPersons.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent)), ...contactPersons];
+    return rankCompanyPersons([...leadPersons, ...contactPersons], extra);
   }
 
   async getTimeline(leadId: string, options: { limit?: number } = {}): Promise<TimelineItem[]> {

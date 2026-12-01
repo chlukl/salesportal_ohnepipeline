@@ -596,6 +596,7 @@ function generate(rnd: Prng, now: Date): Generated {
       });
     }
 
+    let mainLeadId: string | null = null;
     for (let li = 0; li < leadCount && out.leads.length < TARGET_LEADS; li++) {
       const main = li === 0;
       const p = person(ind.orgType, main ? rnd.chance(0.75) : rnd.chance(0.2));
@@ -660,6 +661,11 @@ function generate(rnd: Prng, now: Date): Generated {
       const touch = (d: Date) => {
         lastTouch = Math.max(lastTouch, d.getTime());
       };
+      if (main) mainLeadId = leadid;
+      else if (mainLeadId && rnd.chance(0.35)) {
+        // Hint on the main lead that this (second) person is the right contact → «Zweitkontakt» is the better contact.
+        pushNote(mainLeadId, pastAt(rnd.int(3, 60)), `Zentrale: Für IT und Digitalisierung ist ${p.firstname} ${p.lastname} zuständig, bitte direkt anrufen.`, MARKUS.crmUserId);
+      }
 
       switch (scenario) {
         case 'new_untouched': {
@@ -883,6 +889,10 @@ function generate(rnd: Prng, now: Date): Generated {
           lead.kls_lead_support = LEAD_SUPPORT.DIVENDO_COLDCALL;
           lead.ownerid = DIVENDO.id;
           lead.subject = 'Divendo Coldcall';
+          // Last Divendo call: about half within the lock (≤ 80 days → hidden), half older (callable, «von Divendo»).
+          const at = pastAt(rnd.chance(0.5) ? rnd.int(5, 80) : rnd.int(100, 200));
+          pushCall(leadid, name, at, null, { durationSec: rnd.int(30, 400), note: 'Divendo: Erstanruf, Unterlagen gewünscht.', owner: DIVENDO.id });
+          touch(at);
           break;
         }
         case 'disqualified': {

@@ -350,6 +350,12 @@ export const analyses = pgTable(
     updatedAt: updatedAt(),
     reviewedBy: uuid('reviewed_by'),
     reviewedAt: ts('reviewed_at'),
+    /**
+     * Automatic «Ergänzen» (setting ai.autoApplyAnalysis): null = not tried yet, `applied` = written by Vera without a
+     * click, `manual` = needs Markus (deviating result, contact data, conflict …), reason in `autoApplyNote`.
+     */
+    autoApply: text('auto_apply').$type<'applied' | 'manual'>(),
+    autoApplyNote: text('auto_apply_note'),
   },
   (t) => [index('analyses_status_owner_idx').on(t.status, t.ownerUserId), index('analyses_lead_idx').on(t.leadId)],
 );

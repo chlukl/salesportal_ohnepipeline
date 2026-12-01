@@ -141,6 +141,21 @@ export interface CampaignStatus {
   positiveReply: boolean;
 }
 
+/**
+ * Divendo-Coldcall leads (partner) are hidden from the call list until N months (admin setting `divendo.lockMonths`,
+ * default 3) after their last activity – then callable with the badge «von Divendo».
+ */
+export interface DivendoStatus {
+  isDivendo: boolean;
+  /** Latest activity that counts for the lock (call, note with text, mail, appointment); lead creation if none. */
+  lastActivityAt: IsoDateTime | null;
+  lockedUntil: IsoDateTime | null;
+  /** true → hidden from the call list. */
+  locked: boolean;
+  /** Former Divendo lead that is now callable → badge «von Divendo». */
+  fromDivendo: boolean;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Real contact (INTENT 5) – implemented in realContact.ts
 // ---------------------------------------------------------------------------------------------------------------------
@@ -230,6 +245,9 @@ export interface Lead extends LeadRecord {
   /** Domain derived from websiteurl / email, used to find other persons of the company. */
   domain: string | null;
   campaign: CampaignStatus;
+  divendo: DivendoStatus;
+  /** Other persons of the same company (leads, incl. «Zweitkontakt») and which one is the better contact. */
+  companyContacts?: CompanyContactsSummary | null;
   lastRealContact: RealContact | null;
   /** Parsed first lines of kls_ki_bewertung. */
   assessment: LeadAssessment | null;
@@ -325,6 +343,38 @@ export interface CompanyPerson {
   statuscode: number | null;
   decisionmaker: boolean | null;
   lastRealContact: RealContact | null;
+  /** How good this person is as contact (position, decision maker, notes, phone) – see contacts.ts. */
+  rating?: ContactRating;
+  /** Best contact of the company (highest rating among callable persons). */
+  isBest?: boolean;
+}
+
+/** Rating of a person of a company as contact for the coldcaller (Zweitkontakte, INTENT 6.2 V2.4). */
+export interface ContactRating {
+  score: number;
+  /** Why this person is a good contact, short («Geschäftsleitung», «Entscheider», «Notiz: zuständig»). */
+  reasons: string[];
+  /** What speaks against this person («Notiz: nicht zuständig», «keine Nummer»). */
+  warnings: string[];
+  /** Closed, «nicht mehr kontaktieren» or no longer in the company → never the recommended contact. */
+  callable: boolean;
+}
+
+/** Summary for the call list: several leads of the same company, and which one is the better contact. */
+export interface CompanyContactsSummary {
+  /** Open leads of the company, this one included (≥ 2, otherwise the summary is null). */
+  count: number;
+  /** This lead is the best contact of the company. */
+  isBest: boolean;
+  /** Best contact (may be a hidden «Zweitkontakt»); null if no person is callable. */
+  best: {
+    leadId: CrmId;
+    fullName: string;
+    jobtitle: string | null;
+    reasons: string[];
+    /** Status «Zweitkontakt» – not in the call list itself, only reachable from here. */
+    isSecondContact: boolean;
+  } | null;
 }
 
 export interface Account {
@@ -1011,6 +1061,20 @@ export interface Analysis {
   updatedAt: IsoDateTime;
   reviewedBy: Uuid | null;
   reviewedAt: IsoDateTime | null;
+  /** Vera-Analyse automatisch ergänzt (`applied`) or left for Markus (`manual`, reason in autoApplyNote). */
+  autoApply?: 'applied' | 'manual' | null;
+  autoApplyNote?: string | null;
+}
+
+/** What Vera suggests for a call (wrap-up: preselect the result while Markus has not chosen yet). */
+export interface CallSuggestion {
+  analysisId: Uuid;
+  status: AnalysisStatus;
+  resultGroup: ResultGroupKey | null;
+  interest: 0 | 1 | 2 | 3 | null;
+  nextStepDate: IsoDate | null;
+  summary: string | null;
+  autoApply: 'applied' | 'manual' | null;
 }
 
 export interface TranscriptSegment {
@@ -1077,8 +1141,11 @@ export interface SettingsMap {
   'booking.rules': BookingRules;
   'calls.notReachedMailThreshold': { attempts: number; withinDays: number };
   'campaign.lockMonths': number;
+  'divendo.lockMonths': number;
   'tasks.maxPerPersonPerDay': number;
   'ai.monthlyBudgetUsd': number;
+  /** Vera analysis is applied without a click when it agrees with the coldcaller's result (INTENT 6.4, V2.4). */
+  'ai.autoApplyAnalysis': boolean;
 }
 export type SettingKey = keyof SettingsMap;
 
@@ -1367,6 +1434,8 @@ export interface AdminSettings {
   aiMonthlyBudgetUsd: number;
   notReachedMailThreshold: { attempts: number; withinDays: number };
   campaignLockMonths: number;
+  divendoLockMonths: number;
+  autoApplyAnalysis: boolean;
   tasksMaxPerPersonPerDay: number;
   weeklyReportRecipient: string | null;
   /** Mailbox the weekly report is sent from; null = recipient mailbox. */

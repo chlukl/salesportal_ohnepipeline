@@ -6,7 +6,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '@/app/api';
 import { toast } from '@/app/toast';
-import { Badge, Button, Card, CardBody, CardHeader, IconButton, Input, SkeletonText, Table, TBody, TD, TH, THead, TR, type BadgeTone } from '@/components/ui';
+import { Badge, Button, Card, CardBody, CardHeader, IconButton, Input, SkeletonText, Table, TBody, TD, TH, THead, Toggle, TR, type BadgeTone } from '@/components/ui';
 import { useSaveShortcut } from './common';
 
 const num = (v: string) => (v === '' ? 0 : Number(v));
@@ -130,11 +130,19 @@ function SettingsForm({ initial }: { initial: AdminSettings }) {
           <Input label="Transkripte löschen nach (Tagen)" hint="Transkripte liegen nur im Portal, ins CRM kommt nur die Analyse." type="number" min={1} max={365} value={v.transcriptRetentionDays} onChange={(e) => set('transcriptRetentionDays', num(e.target.value))} />
           <Input label="Analyse entfällt nach (Minuten ohne Transkript)" type="number" min={5} max={240} value={v.analysisTimeoutMinutes} onChange={(e) => set('analysisTimeoutMinutes', num(e.target.value))} />
           <Input label="KI-Kostendeckel pro Monat (USD)" hint="Darüber werden keine neuen Analysen gestartet." type="number" min={0} step={10} value={v.aiMonthlyBudgetUsd} onChange={(e) => set('aiMonthlyBudgetUsd', num(e.target.value))} />
+          <Toggle
+            className="col-span-3"
+            checked={v.autoApplyAnalysis}
+            onChange={(checked) => set('autoApplyAnalysis', checked)}
+            label="Vera-Analyse automatisch ergänzen"
+            description="Stimmt die Analyse mit dem Ergebnis des Coldcallers überein, schreibt das Portal Zusammenfassung, Interesse, Entscheider und Bewertung ohne Klick ins CRM (im Protokoll als «Vera (automatisch)»). Abweichungen und neue Kontaktdaten bleiben unter «Analysen zur Freigabe»."
+          />
         </Group>
         <Group title="Anrufe und Aufgaben">
           <Input label="Mail vorschlagen ab … «Nicht erreicht»" type="number" min={1} max={10} value={v.notReachedMailThreshold.attempts} onChange={(e) => set('notReachedMailThreshold', { ...v.notReachedMailThreshold, attempts: num(e.target.value) })} />
           <Input label="… innerhalb von (Tagen)" type="number" min={1} max={90} value={v.notReachedMailThreshold.withinDays} onChange={(e) => set('notReachedMailThreshold', { ...v.notReachedMailThreshold, withinDays: num(e.target.value) })} />
           <Input label="Kampagnen-Sperre (Monate ohne Aktivität)" type="number" min={1} max={24} value={v.campaignLockMonths} onChange={(e) => set('campaignLockMonths', num(e.target.value))} />
+          <Input label="Divendo-Sperre (Monate ohne Aktivität)" hint="Divendo-Leads erscheinen erst danach in der Anrufliste, mit Abzeichen «von Divendo»." type="number" min={1} max={24} value={v.divendoLockMonths} onChange={(e) => set('divendoLockMonths', num(e.target.value))} />
           <Input label="Max. Aufgaben pro Person und Tag" type="number" min={1} max={20} value={v.tasksMaxPerPersonPerDay} onChange={(e) => set('tasksMaxPerPersonPerDay', num(e.target.value))} />
         </Group>
         <Group title="Wochenreport" description={<>Geht montags ab 07:00 für die Vorwoche. Vorschau im <Link className="text-primary hover:underline" to="/dashboard">Dashboard</Link>.</>}>

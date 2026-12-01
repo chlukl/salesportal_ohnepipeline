@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { ROLESETS, requireRoles, type RequestAuth } from '../../auth/rbac';
 import { forbidden } from '../../lib/errors';
 import { uuidParam } from '../../lib/zod';
-import { approveAnalysis, dismissAnalysis, getReviewItem, listReviewItems } from './analysis';
+import { approveAnalysis, dismissAnalysis, getCallSuggestion, getReviewItem, listReviewItems } from './analysis';
 import { budgetStatus } from './budget';
 import { getBriefingView, requestBriefingRebuild, setBriefingStatus } from './briefing';
 import { isAdmin } from './common';
@@ -88,6 +88,11 @@ export const aiRoutes: FastifyPluginAsyncZod = async (app) => {
 
   app.post('/analyses/:id/dismiss', { config: requireRoles(...ROLESETS.coldcall), schema: { params: uuidParam } }, async (request) => ({
     analysis: await dismissAnalysis(aiDepsFor(request), request.auth!, request.params.id),
+  }));
+
+  // Vera's suggestion for the wrap-up of one call (preselects the result while Markus has not chosen yet).
+  app.get('/calls/:id/suggestion', { config: requireRoles(...ROLESETS.coldcall), schema: { params: uuidParam } }, async (request) => ({
+    suggestion: await getCallSuggestion(aiDepsFor(request), request.auth!, request.params.id),
   }));
 
   // ---------------------------------------------------------------------------------------------- use-case mail

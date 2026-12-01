@@ -54,7 +54,7 @@ export const ORIGIN_LABELS: Record<PendenzOrigin, string> = {
   other: 'andere',
 };
 
-const KIND_ICONS: Record<PendenzKind, LucideIcon> = {
+export const KIND_ICONS: Record<PendenzKind, LucideIcon> = {
   unfinished_call: PhoneCall,
   task: ListTodo,
   booking: CalendarDays,

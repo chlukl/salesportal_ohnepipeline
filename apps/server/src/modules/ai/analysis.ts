@@ -17,6 +17,7 @@ import {
   type ActivityOp,
   type Analysis,
   type CallAnalysis,
+  type CallSuggestion,
   type ChangeSet,
   type Conflict,
   type FieldOp,
@@ -34,6 +35,7 @@ import { enqueueJob } from '../../jobs/queue';
 import { audit } from '../../lib/audit';
 import { AppError, conflict, notFound } from '../../lib/errors';
 import { budgetExceededError, budgetStatus } from './budget';
+import { tryAutoApply } from './autoApply';
 import { activeRuleDefinitions, assertOwnerOrAdmin, loadAiContext, type AiDeps } from './common';
 import { pushChangeSet, rowToChangeSet, snapshotKeyOf, type ChangeSetRow } from './push';
 import { loadTranscript } from './transcripts';
@@ -63,6 +65,8 @@ export function toAnalysis(r: AnalysisRow): Analysis {
     updatedAt: r.updatedAt.toISOString(),
     reviewedBy: r.reviewedBy,
     reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
+    autoApply: r.autoApply ?? null,
+    autoApplyNote: r.autoApplyNote ?? null,
   };
 }
 
@@ -311,6 +315,10 @@ export async function analyzeCallJob(deps: AiDeps, analysisId: string, lastAttem
       });
     if (!marked) return 'noop';
     deps.log.info({ analysisId, model }, 'call analysis ready');
+    // Vera-Analyse automatisch ergänzen when safe (autoApply.ts); otherwise it waits under «Analysen zur Freigabe».
+    await tryAutoApply(deps, analysisId).catch((err: unknown) =>
+      deps.log.warn({ analysisId, err: { message: err instanceof Error ? err.message : String(err) } }, 'auto apply check failed'),
+    );
     return 'ready';
   } catch (err) {
     if (!lastAttempt) throw err;
@@ -355,6 +363,24 @@ async function draftChangeSetValues(deps: AiDeps, call: CallRow, result: CallAna
     baseSnapshot: proposals.baseSnapshot,
     createdBy: call.userId,
   };
+}
+
+/**
+ * Rebuild the draft's proposals against the call as it is NOW (V2.4): Vera is often done before Markus approves his
+ * result, so the first draft proposes «Ergebnis X» (call status, rating) that his own push already wrote – or that
+ * differs from what he chose. Only drafts still open are touched.
+ */
+export async function refreshDraft(deps: AiDeps, a: AnalysisRow, call: CallRow): Promise<typeof changeSets.$inferSelect | null> {
+  if (!a.changeSetId || !a.result) return null;
+  const lead = await deps.adapters.crm.getLead(a.leadId);
+  if (!lead) return null;
+  const values = await draftChangeSetValues(deps, call, a.result as CallAnalysis, lead);
+  const [row] = await deps.db
+    .update(changeSets)
+    .set({ operations: values.operations, leadCreates: values.leadCreates, baseSnapshot: values.baseSnapshot, activities: values.activities, updatedAt: deps.now() })
+    .where(and(eq(changeSets.id, a.changeSetId), eq(changeSets.status, 'draft')))
+    .returning();
+  return row ?? null;
 }
 
 /**
@@ -550,6 +576,34 @@ export async function dismissAnalysis(deps: AiDeps, auth: RequestAuth, analysisI
   await audit(deps.db, { actor: auth.actor, action: 'ai.analysis_dismiss', entity: 'analysis', entityId: analysisId, changeSetId: a.changeSetId });
   const [fresh] = await deps.db.select().from(analyses).where(eq(analyses.id, analysisId));
   return toAnalysis(fresh);
+}
+
+/**
+ * Vera's suggestion for one call (wrap-up form): the newest call analysis of this call session, also while it is still
+ * running (status only). Only the caller (or an admin) sees it.
+ */
+export async function getCallSuggestion(deps: AiDeps, auth: RequestAuth, callSessionId: string): Promise<CallSuggestion | null> {
+  const [call] = await deps.db.select().from(callSessions).where(eq(callSessions.id, callSessionId));
+  if (!call) throw notFound('Anruf nicht gefunden');
+  assertOwnerOrAdmin(auth, call.userId);
+  const [a] = await deps.db
+    .select()
+    .from(analyses)
+    .where(and(eq(analyses.kind, 'call'), eq(analyses.callSessionId, callSessionId)))
+    .orderBy(desc(analyses.createdAt))
+    .limit(1);
+  if (!a) return null;
+  const result = (a.result as CallAnalysis | null) ?? null;
+  const done = a.status === 'ready' || a.status === 'approved';
+  return {
+    analysisId: a.id,
+    status: a.status,
+    resultGroup: done ? (result?.suggestion.resultGroup ?? null) : null,
+    interest: done ? (result?.interest.level ?? null) : null,
+    nextStepDate: done ? (result?.suggestion.nextStepDate ?? null) : null,
+    summary: done ? (result?.summary ?? null) : null,
+    autoApply: a.autoApply ?? null,
+  };
 }
 
 /** Header counter «Analysen zur Freigabe». */
