@@ -5,7 +5,7 @@
  */
 import { PENDENZ_TEAM, type PendenzDue, type PendenzEntry, type PendenzFilter, type PendenzKind, type PendenzOrigin, type PendenzPerson, type PendenzenResponse } from '@sales-portal/shared';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, CheckCircle2, Eye, Info, PhoneOutgoing, Search, SearchX, X } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Eye, Inbox, Info, PhoneOutgoing, Search, SearchX, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '@/app/api';
@@ -17,7 +17,7 @@ import { AnalysisReviewList } from '@/pages/ai';
 import { deferCommit, opensAnalysisReview, primaryAction, UNDO_WINDOW_MS } from './actions';
 import { PendenzRow, RescheduleDialog, SavedFilters, stripEmpty, useSavedFilters, type RowHandlers } from './components';
 import { formatDue } from './format';
-import { DUE_LABELS, KIND_LABELS, KIND_ORDER, ORIGIN_LABELS } from './meta';
+import { DUE_LABELS, KIND_ICONS, KIND_LABELS, KIND_ORDER, ORIGIN_LABELS } from './meta';
 
 const DUES: PendenzDue[] = ['overdue', 'today', 'this_week', 'later', 'none'];
 const ORIGINS: PendenzOrigin[] = ['coldcall', 'campaign', 'other'];
@@ -352,9 +352,13 @@ export default function PendenzenPage() {
           <Tabs
             label="Art der Pendenz"
             className="mb-4 overflow-x-auto"
+            compact
             value={activeTab}
             onChange={(id) => setFilter({ ...filter, kinds: id === 'all' ? [] : [id as PendenzKind] })}
-            items={[{ id: 'all', label: 'Alle', count: totalCount }, ...tabKinds.map((k) => ({ id: k, label: KIND_LABELS[k], count: data?.counts[k] ?? 0 }))]}
+            items={[
+              { id: 'all', label: 'Alle', count: totalCount, icon: Inbox },
+              ...tabKinds.map((k) => ({ id: k, label: KIND_LABELS[k], count: data?.counts[k] ?? 0, icon: KIND_ICONS[k] })),
+            ]}
           />
 
           {showAnalyses ? (

@@ -120,11 +120,15 @@ export interface StartCallInput {
 }
 
 /**
- * Why this lead must not be called right now (INTENT 5: campaign lock, Divendo, Zweitkontakt, gleiche Domain,
- * bestehende Firma, geschlossen). Empty → callable. «Nicht mehr kontaktieren» is checked separately (no override).
+ * Why this lead must not be called right now (INTENT 5: campaign lock, Divendo, gleiche Domain, bestehende Firma,
+ * geschlossen). Empty → callable. «Nicht mehr kontaktieren» is checked separately (no override).
+ * «Zweitkontakt» only hides the lead from the call list: opened on purpose (e.g. «besser: …» of the main lead,
+ * INTENT 6.2 V2.4) it may be called.
  */
 export function lockReasons(lead: Pick<Lead, 'campaign' | 'exclusions'>): string[] {
-  const reasons = new Set<string>(lead.exclusions.filter((e) => e !== 'do_not_contact').map((e) => EXCLUSION_LABELS[e] ?? e));
+  const reasons = new Set<string>(
+    lead.exclusions.filter((e) => e !== 'do_not_contact' && e !== 'second_contact').map((e) => EXCLUSION_LABELS[e] ?? e),
+  );
   if (lead.campaign.locked) reasons.add(EXCLUSION_LABELS.campaign_locked);
   return [...reasons];
 }

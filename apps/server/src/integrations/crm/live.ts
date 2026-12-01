@@ -18,6 +18,7 @@ import {
   callListExclusions,
   classifyJobTitle,
   computeCampaignStatus,
+  computeDivendoStatus,
   employeeBand,
   gradeFromScore,
   GRADE_SCORE_RANGES,
@@ -53,6 +54,7 @@ import {
 } from '@sales-portal/shared';
 import { audit, auditMany, type AuditInput } from '../../lib/audit';
 import { badRequest, notFound } from '../../lib/errors';
+import { getSetting } from '../../lib/settings';
 import { DataverseClient, type BatchOperation, type DvRow } from '../live/dataverse';
 import {
   ACCOUNT_CUSTOMER_TYPE,
@@ -101,8 +103,14 @@ import { operationErrorText } from '../live/errors';
 import { assertGuid, chunk, entityPath, f, isGuid, mapLimit } from '../live/odata';
 import { getLiveRuntime, type LiveRuntime } from '../live/runtime';
 import type { AdapterDeps } from '../types';
+import { contactNotesOf, rankCompanyPersons, withCompanyContacts } from './companyContacts';
 import { matchesQuery, nextAttemptFor, sortLeads } from './mock';
 import type { CrmAdapter, CrmEntity, CrmFilterOptions, CrmUser, PhoneCallPatch } from './types';
+
+interface LockMonths {
+  campaign: number;
+  divendo: number;
+}
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -350,11 +358,18 @@ export class LiveCrmAdapter implements CrmAdapter {
       }));
   }
 
+  /** Admin settings of the call-list locks (campaign / Divendo months without activity). */
+  private async lockMonths(): Promise<LockMonths> {
+    const [campaign, divendo] = await Promise.all([getSetting(this.deps.db, 'campaign.lockMonths'), getSetting(this.deps.db, 'divendo.lockMonths')]);
+    return { campaign, divendo };
+  }
+
   private toLead(
     rec: LeadRecord & { domain: string | null },
     activities: TimelineItem[] | null,
     dues: Map<string, number[]>,
     customers: Set<string>,
+    locks: LockMonths,
     /** Phone calls for the retry rule when `activities` were not loaded for this lead (listLeads). */
     retryCalls?: TimelineItem[],
   ): Lead {
@@ -369,6 +384,14 @@ export class LiveCrmAdapter implements CrmAdapter {
       campaignMails: this.campaignMailsOf(record.leadid, acts),
       activities: acts,
       now,
+      lockMonths: locks.campaign,
+    });
+    const divendo = computeDivendoStatus({
+      isDivendo: record.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL,
+      activities: acts,
+      createdOn: record.createdon,
+      now,
+      lockMonths: locks.divendo,
     });
     const phones = normalizeRecordPhones({ telephone1: record.telephone1, mobilephone: record.mobilephone });
     const nextDue = [...(dues.get(record.leadid) ?? [])].sort((a, b) => a - b)[0];
@@ -383,9 +406,10 @@ export class LiveCrmAdapter implements CrmAdapter {
       primaryPhone: pickPrimaryPhone(phones),
       domain,
       campaign,
+      divendo,
       lastRealContact: lastRealContact(acts, now),
       assessment: parseAssessment(record.kls_ki_bewertung),
-      exclusions: callListExclusions(record, campaign, record.parentaccountid ? { isCustomer } : null),
+      exclusions: callListExclusions(record, campaign, record.parentaccountid ? { isCustomer } : null, divendo),
       nextDueAt: nextDue != null ? new Date(nextDue).toISOString() : null,
       // Same rule as the mock: «Nicht erreicht» → not again in the same half-day (INTENT 6.1).
       nextAttemptAt: nextAttemptFor(record.kls_callstatus, retryCalls ?? acts),
@@ -394,12 +418,20 @@ export class LiveCrmAdapter implements CrmAdapter {
 
   private async buildLeads(rows: DvRow[], loadActivitiesFor: 'all' | 'none'): Promise<Lead[]> {
     const records = rows.map(mapLeadRecord);
-    const [dues, customers, acts] = await Promise.all([
+    const [dues, customers, acts, locks] = await Promise.all([
       this.openTaskDues(),
       this.customerAccounts(),
       loadActivitiesFor === 'all' ? this.loadActivities(records.map((r) => r.leadid)) : Promise.resolve(new Map<string, TimelineItem[]>()),
+      this.lockMonths(),
     ]);
-    return records.map((r) => this.toLead(r, acts.get(r.leadid) ?? [], dues, customers));
+    return records.map((r) => this.toLead(r, acts.get(r.leadid) ?? [], dues, customers, locks));
+  }
+
+  /** Leads + their activities (for the person rating of getCompanyPersons). */
+  private async buildLeadsWithActivities(rows: DvRow[]): Promise<{ leads: Lead[]; acts: Map<string, TimelineItem[]> }> {
+    const records = rows.map(mapLeadRecord);
+    const [dues, customers, acts, locks] = await Promise.all([this.openTaskDues(), this.customerAccounts(), this.loadActivities(records.map((r) => r.leadid)), this.lockMonths()]);
+    return { leads: records.map((r) => this.toLead(r, acts.get(r.leadid) ?? [], dues, customers, locks)), acts };
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -414,19 +446,27 @@ export class LiveCrmAdapter implements CrmAdapter {
     if (rows.length >= MAX_CANDIDATE_LEADS) this.deps.log.warn({ max: MAX_CANDIDATE_LEADS }, 'listLeads: candidate limit reached, narrow the filter');
     const records = rows.map(mapLeadRecord);
     const needAll = query.sort === 'lastRealContact' || query.noContactSinceDays != null;
-    const needIds = records.filter((r) => needAll || r.kls_lead_support === LEAD_SUPPORT.CAMPAIGN).map((r) => r.leadid);
+    // Campaign and Divendo leads need their activities for the lock; Zweitkontakt groups use what is loaded.
+    const needIds = records
+      .filter((r) => needAll || r.kls_lead_support === LEAD_SUPPORT.CAMPAIGN || r.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL)
+      .map((r) => r.leadid);
     const loaded = new Set(needIds);
     // «Nicht erreicht» leads without loaded activities: their recent calls decide whether a retry is due yet.
     const retryIds = records.filter((r) => !loaded.has(r.leadid) && r.kls_callstatus === CALL_STATUS.NOT_REACHED).map((r) => r.leadid);
-    const [dues, customers, acts, recentCalls] = await Promise.all([
+    const [dues, customers, acts, recentCalls, locks] = await Promise.all([
       this.openTaskDues(),
       this.customerAccounts(),
       this.loadActivities(needIds),
       this.loadRecentCalls(retryIds),
+      this.lockMonths(),
     ]);
     const now = this.deps.now();
-    const leads = records.map((r) =>
-      this.toLead(r, acts.get(r.leadid) ?? [], dues, customers, loaded.has(r.leadid) ? undefined : (recentCalls.get(r.leadid) ?? [])),
+    // Company contacts over all candidates (incl. hidden «Zweitkontakt»), before filtering.
+    const leads = withCompanyContacts(
+      records.map((r) =>
+        this.toLead(r, acts.get(r.leadid) ?? [], dues, customers, locks, loaded.has(r.leadid) ? undefined : (recentCalls.get(r.leadid) ?? [])),
+      ),
+      acts,
     );
     const filtered = leads.filter((l) => matchesQuery(l, query, now));
     sortLeads(filtered, query.sort ?? 'score', query.direction);
@@ -438,7 +478,9 @@ export class LiveCrmAdapter implements CrmAdapter {
     if (missing.length) {
       const pageActs = await this.loadActivities(missing);
       const byId = new Map(records.map((r) => [r.leadid, r]));
-      items = items.map((l) => (loaded.has(l.leadid) ? l : this.toLead(byId.get(l.leadid)!, pageActs.get(l.leadid) ?? [], dues, customers)));
+      items = items.map((l) =>
+        loaded.has(l.leadid) ? l : { ...this.toLead(byId.get(l.leadid)!, pageActs.get(l.leadid) ?? [], dues, customers, locks), companyContacts: l.companyContacts },
+      );
     }
     return { items, total: filtered.length, page, pageSize };
   }
@@ -487,7 +529,10 @@ export class LiveCrmAdapter implements CrmAdapter {
         : Promise.resolve([] as DvRow[]),
     ]);
     if (!leadRows.some((r) => String(r.leadid).toLowerCase() === rec.leadid)) leadRows.unshift(current.row);
-    const leads = await this.buildLeads(leadRows, 'all');
+    const { leads, acts } = await this.buildLeadsWithActivities(leadRows);
+    const extra = new Map(
+      leads.map((l) => [`lead:${l.leadid}`, { notes: contactNotesOf(acts.get(l.leadid)), leadscore: l.kls_leadscore, donotphone: l.donotphone, callStatus: l.kls_callstatus }]),
+    );
     const leadPersons: CompanyPerson[] = leads.map((lead) => ({
       source: 'lead',
       id: lead.leadid,
@@ -516,7 +561,7 @@ export class LiveCrmAdapter implements CrmAdapter {
       decisionmaker: null,
       lastRealContact: null,
     }));
-    return [...leadPersons.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent)), ...contactPersons];
+    return rankCompanyPersons([...leadPersons, ...contactPersons], extra);
   }
 
   async getTimeline(leadId: string, options: { limit?: number } = {}): Promise<TimelineItem[]> {

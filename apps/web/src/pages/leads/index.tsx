@@ -16,7 +16,7 @@ import {
   type SavedFilter,
 } from '@sales-portal/shared';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bookmark, ChevronLeft, ChevronRight, Clock, Columns3, Phone, PhoneOff, Star, Trash2, Users } from 'lucide-react';
+import { ArrowRight, Bookmark, ChevronLeft, ChevronRight, Clock, Columns3, Phone, PhoneOff, Star, Trash2, Users } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '@/app/api';
@@ -71,6 +71,30 @@ interface CellContext {
   /** Start the call from the list; undefined when this lead cannot be called from here (locked, no number, call running). */
   onCall?: () => void;
   callHint: string;
+  /** Open another lead (the better contact of the same company). */
+  onOpenLead: (leadId: string) => void;
+}
+
+/** «2 Kontakte» – several leads of the same company; the star marks the best contact (Zweitkontakte, INTENT 6.2). */
+function CompanyContactsChip({ lead }: { lead: Lead }) {
+  const cc = lead.companyContacts;
+  if (!cc) return null;
+  const title = cc.isBest
+    ? `Bester von ${cc.count} Kontakten dieser Firma${cc.best?.reasons.length ? `: ${cc.best.reasons.join(' · ')}` : ''}`
+    : `${cc.count} Kontakte dieser Firma – ein anderer ist besser`;
+  return (
+    <span
+      title={title}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-px text-[11px] font-medium tabular',
+        cc.isBest ? 'bg-success-subtle text-success' : 'bg-surface-2 text-fg-muted',
+      )}
+    >
+      <Users className="size-3" aria-hidden />
+      {cc.count}
+      {cc.isBest && <Star className="size-3 fill-current" aria-label="bester Kontakt" />}
+    </span>
+  );
 }
 
 function relDays(iso: string, now: Date): string {
@@ -107,13 +131,31 @@ const COLUMNS: ColumnDef[] = [
   {
     key: 'person',
     label: 'Ansprechperson',
-    render: (l) => (
+    render: (l, _now, ctx) => (
       <div className="min-w-0">
-        <div className="truncate">
-          {l.fullname ?? '–'}
-          {l.decisionmaker && <span className="ml-1.5 text-[11px] text-success">Entscheider</span>}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate">{l.fullname ?? '–'}</span>
+          {l.decisionmaker && <span className="text-[11px] text-success">Entscheider</span>}
+          {l.companyContacts && <CompanyContactsChip lead={l} />}
         </div>
         <div className="truncate text-xs text-fg-subtle">{l.jobtitle ?? CONTACT_ROLE_LABELS[l.contactRole]}</div>
+        {l.companyContacts && !l.companyContacts.isBest && l.companyContacts.best && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              ctx.onOpenLead(l.companyContacts!.best!.leadId);
+            }}
+            title={`Besserer Kontakt: ${l.companyContacts.best.reasons.join(' · ') || 'höhere Bewertung'}${l.companyContacts.best.isSecondContact ? ' (Statusgrund Zweitkontakt)' : ''}`}
+            className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded text-xs font-medium text-primary hover:underline"
+          >
+            <ArrowRight className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">
+              besser: {l.companyContacts.best.fullName}
+              {l.companyContacts.best.jobtitle ? ` (${l.companyContacts.best.jobtitle})` : ''}
+            </span>
+          </button>
+        )}
       </div>
     ),
   },
@@ -168,6 +210,11 @@ const COLUMNS: ColumnDef[] = [
         <div className="flex flex-wrap gap-1">
           {l.kls_callstatus ? <Badge>{optionLabel('kls_callstatus', l.kls_callstatus)}</Badge> : <span className="text-xs text-fg-subtle">noch nie angerufen</span>}
           {l.campaign.fromCampaign && <Badge tone="info">aus Kampagne</Badge>}
+          {l.divendo?.fromDivendo && (
+            <Badge tone="info" title={l.divendo.lastActivityAt ? `Letzte Divendo-Aktivität ${formatZurich(l.divendo.lastActivityAt, 'dd.MM.yyyy')}` : undefined}>
+              von Divendo
+            </Badge>
+          )}
           {pause && Date.parse(pause) > now.getTime() && <Badge tone="warning">Kontaktpause bis {formatZurich(pause, 'dd.MM.yy')}</Badge>}
           {l.exclusions.length > 0 && (
             <Badge tone="danger" title={`Ausgeblendet: ${l.exclusions.map((e) => EXCLUSION_LABELS[e]).join(' · ')}`}>
@@ -803,6 +850,7 @@ export default function LeadsPage() {
                       {c.render(lead, now, {
                         onCall: !running && !lc.busy && callableFromList(lead) ? () => callLead(lead) : undefined,
                         callHint: callHint(lead),
+                        onOpenLead: (id) => navigate(`/lead/${id}`),
                       })}
                     </TD>
                   ))}

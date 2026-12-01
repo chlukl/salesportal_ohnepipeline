@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { JobRegistry } from '../../jobs/registry';
 import { analyzeCallJob } from './analysis';
+import { sweepAutoApply } from './autoApply';
 import { briefingMailJob, buildBriefingJob, deliverBriefingJob, JOB_BRIEFING_MAIL, JOB_BUILD_BRIEFING, JOB_DELIVER_BRIEFING, sweepBookingsWithoutBriefing } from './briefing';
 import { aiDepsFromJob } from './service';
 import { fetchTranscriptJob, JOB_ANALYZE_CALL, JOB_FETCH_TRANSCRIPT, JOB_SYNC_DURATION, sweepEndedCalls, syncCallDurationJob } from './transcripts';
@@ -48,5 +49,9 @@ export function registerAiJobs(registry: JobRegistry): void {
   });
   registry.registerRecurring('ai.webhook_delivery_cleanup', 60 * 60_000, async (ctx) => {
     await cleanupDeliveries(aiDepsFromJob(ctx));
+  });
+  // Analyses that were ready before Markus approved the call result (autoApply.ts).
+  registry.registerRecurring('ai.auto_apply_sweep', 60_000, async (ctx) => {
+    await sweepAutoApply(aiDepsFromJob(ctx));
   });
 }

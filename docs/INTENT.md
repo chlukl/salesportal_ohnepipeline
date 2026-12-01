@@ -1,6 +1,6 @@
 # Intent: Sales-Portal (vom CRM-Lead zum Termin) – Version 2
 
-Stand 21.11.2026 (V2.3) · Grundlage: Intent «Sales-Portal (vom Lead zum Termin)» vom 07.11.2026 (Nico), Lukas' Vorgaben vom 17.11.2026, Ergänzungen und Review vom 20.11.2026, Änderungswünsche nach dem ersten Prototyp vom 21.11.2026.
+Stand 01.12.2026 (V2.4) · Grundlage: Intent «Sales-Portal (vom Lead zum Termin)» vom 07.11.2026 (Nico), Lukas' Vorgaben vom 17.11.2026, Ergänzungen und Review vom 20.11.2026, Änderungswünsche nach dem ersten Prototyp vom 21.11.2026.
 Dieses Dokument beschreibt das **Was und Warum**. Framework und Code entscheidet die Entwicklung. Basis ist das bestehende Portal
 (Abschnitt 9), das auf diesen Intent angepasst wird.
 
@@ -61,6 +61,15 @@ Dieses Dokument beschreibt das **Was und Warum**. Framework und Code entscheidet
 | Sprache | alle Texte des Portals und der Umsetzung (auch Rückmeldungen, Zusammenfassungen) auf Deutsch (CH, «ss») | 6.0, 14 |
 | Zugang Entra | Zertifikat statt Client-Secret, auch für die SSO-Anmeldung | 8 |
 | Umsetzung | Vorgaben für Prototypen und weitere Test-Apps (Stack, Demo-Modus, Security, Vorgehen) und Stand des Prototyps | 14, 15 |
+
+**Ergänzungen V2.4 (01.12.2026, Anpassungswünsche Lukas):**
+
+| Thema | Neu | Abschnitt |
+|---|---|---|
+| Zweitkontakte | Mehrere Leads derselben Firma (auch Statusgrund «Zweitkontakt») sind in der Anrufliste erkennbar (Zahl der Kontakte, Stern beim besten). Das Portal bewertet jede Person nach Funktion, Entscheider, Notizen («zuständig», «nicht zuständig», «verweist an Frau X», «nicht mehr in der Firma») und Telefonnummer und zeigt den **besseren Kontakt** mit Begründung: in der Liste («besser: …») und im Arbeitsplatz bei der Ansprechperson. Ein Zweitkontakt bleibt aus der Liste ausgeblendet, darf aber angerufen werden, wenn Markus ihn gezielt öffnet | 5, 6.1, 6.2 |
+| Divendo | Divendo-Leads erscheinen wie Kampagnen-Leads erst nach einer Frist ohne Aktivität in der Anrufliste (Standard **3 Monate**, im Admin einstellbar, z. B. 2), danach mit Abzeichen «von Divendo». Gezählt wird dieselbe Aktivität wie bei der Kampagne; ohne Aktivität gilt das Erstelldatum | 5, 6.1, 6.14 |
+| Vera setzt das Ergebnis | Vera schlägt das Ergebnis in der Nachbearbeitung vor (vorausgewählt, sobald die Analyse fertig ist; Markus prüft nur und gibt frei). Stimmt die Analyse mit dem freigegebenen Ergebnis überein und enthält nur Zusammenfassung, Interesse, Entscheider und Bewertung, **ergänzt das Portal sie ohne Klick** (Protokoll «Vera (automatisch)»). Abweichendes Ergebnis, neue Kontaktdaten, neue Person oder Vorbereitung für einen Termin bleiben in «Analysen zur Freigabe», dort sind die Vorschläge vorausgewählt. Im Admin abschaltbar. Ausnahme vom Grundsatz «Keine Änderung ohne Freigabe» (Abschnitt 5), bewusst entschieden für weniger Aufwand und einheitlichere Felder | 5, 6.4, 6.9, 6.14 |
+| Icons statt Text | Ergebnisgruppen mit Icon; Reiter der Pendenzen und der Anrufhistorie zeigen Icon und Zahl, der Name steht im Tooltip und beim aktiven Reiter | 6.0 |
 
 ---
 
@@ -188,7 +197,8 @@ NACH DEM TERMIN-BUCHEN             ▼
   → Anrufstatus + Aufgabe). Die KI schlägt nur vor; ohne Markus' Klick setzt das Portal keinen Anrufstatus und kein Rating.
   Rating allein ist keine Absage (`REGEL_AUFGABEN.md`).
 - **Keine Änderung ohne Freigabe**: Jeder CRM-Push zeigt vorher alt → neu. Ausnahmen: reine Hintergrundaufgaben ohne Lead-Felder
-  (Blocker setzen, Absagen erkennen, Gesprächsdauer nachtragen) und der Klick «Nicht erreicht», der selbst als Freigabe gilt (6.2).
+  (Blocker setzen, Absagen erkennen, Gesprächsdauer nachtragen), der Klick «Nicht erreicht», der selbst als Freigabe gilt (6.2), und
+  die Vera-Analyse, wenn sie zum freigegebenen Ergebnis passt (V2.4, 6.4, im Admin abschaltbar).
 - **ICP immer aus einer Quelle**: Das Portal hat keine eigene ICP-Liste, es übernimmt den jeweils gültigen Stand aus `scoring-regeln/`
   bzw. der Pipeline. Beispiel: Am 17.11.2026 wurde die öffentliche Hand in Prod wieder geöffnet. `scoring-regeln/README.md`,
   `lead_pruefung.py` und `CLAUDE.md` schliessen sie noch aus und müssen nachgeführt werden (Lead-Bereinigung).
@@ -197,7 +207,7 @@ NACH DEM TERMIN-BUCHEN             ▼
 - **Echter Kontakt** (eine Definition für «Letzter Kontakt» und die Aufgaben-Regeln): Anruf, bei dem jemand erreicht wurde
   (`kls_anrufergebnis` ausser «Nicht erreicht» und «Falsche Nummer»), Notiz mit Text, gesendete Mail, Termin. Für ältere Anrufe ohne
   Ergebnis gilt wie bisher «Anruf ≥ 4 Min.». `scoring-regeln/` und `REGEL_AUFGABEN.md` werden nachgeführt (offene Frage 12).
-- **Gesperrt / ausgeblendet** in der Anrufliste: automatisierte Kampagne (bis 3 Monate ohne Aktivität, siehe unten), Divendo-Coldcall, Zweitkontakt, geschlossene Leads,
+- **Gesperrt / ausgeblendet** in der Anrufliste: automatisierte Kampagne (bis 3 Monate ohne Aktivität, siehe unten), Divendo-Coldcall (bis 3 Monate ohne Aktivität, V2.4), Zweitkontakt (ausgeblendet, aber anrufbar, wenn gezielt geöffnet, V2.4), geschlossene Leads,
   «Nicht mehr kontaktieren», «Gleiche Domain in Bearbeitung», bestehende Firma im CRM (Besitzer informieren).
 - **Automatisierte Kampagne vorsichtig behandeln** (Entscheid Lukas 20.11.2026): Ein Kampagnen-Lead erscheint erst in der Anrufliste,
   wenn **3 Monate keine Aktivität** war (bisher 60 Tage). Vorschlag, was als Aktivität zählt: versendete Kampagnen-Mail, Klick,

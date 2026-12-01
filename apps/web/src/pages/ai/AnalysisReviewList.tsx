@@ -124,9 +124,10 @@ function AnalysisCard({ item, active, onFocus }: { item: AnalysisReviewItem; act
   const result = analysis.result as CallAnalysis | null;
   const proposals: FieldOp[] = changeSet?.operations ?? [];
   const newContact = changeSet?.leadCreates?.[0] ?? null;
-  const [accepted, setAccepted] = useState<Set<string>>(new Set());
-  const [acceptContact, setAcceptContact] = useState(false);
-  const [applyPreparation, setApplyPreparation] = useState(false);
+  // Vera's proposals start ticked (V2.4: little effort, consistent fields) – Markus only unticks what is wrong.
+  const [accepted, setAccepted] = useState<Set<string>>(() => new Set(proposals.map((op) => op.id)));
+  const [acceptContact, setAcceptContact] = useState(!!newContact?.fields.lastname);
+  const [applyPreparation, setApplyPreparation] = useState(!!result?.suggestion.preparationNeeded && item.upcomingBookingIds.length > 0);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [resolutions, setResolutions] = useState<Record<string, 'overwrite' | 'keep_crm'>>({});
   const [showDetails, setShowDetails] = useState(false);
@@ -267,8 +268,10 @@ function AnalysisCard({ item, active, onFocus }: { item: AnalysisReviewItem; act
 
             {(proposals.length > 0 || newContact || (result.suggestion.preparationNeeded && item.upcomingBookingIds.length > 0)) && (
               <section className="rounded-md border border-border bg-surface-2 p-3.5">
-                <h4 className="mb-2 text-[13px] font-semibold text-fg">Die KI schlägt zusätzlich vor</h4>
-                <p className="mb-3 text-xs text-fg-muted">Geht nur mit, wenn du es ankreuzt.</p>
+                <h4 className="mb-2 text-[13px] font-semibold text-fg">Vera schlägt zusätzlich vor</h4>
+                <p className="mb-3 text-xs text-fg-muted">
+                  {analysis.autoApplyNote ? `Nicht automatisch ergänzt: ${analysis.autoApplyNote}. ` : ''}Angekreuztes geht mit – entferne, was nicht stimmt.
+                </p>
                 <ul className="space-y-2">
                   {proposals.map((op) => (
                     <li key={op.id}>

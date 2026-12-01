@@ -74,6 +74,7 @@ function lead(p: Partial<Lead> = {}): Lead {
     primaryPhone: { field: 'telephone1', raw: '061 123 45 67', status: 'ok', e164: '+41611234567', display: '+41 61 123 45 67', extension: null, country: 'CH', type: 'fixed', issue: null, candidates: [] },
     domain: 'muster.example',
     campaign: { inCampaign: false, campaignName: null, lastActivityAt: null, lockedUntil: null, locked: false, fromCampaign: false, positiveReply: false },
+    divendo: { isDivendo: false, lastActivityAt: null, lockedUntil: null, locked: false, fromDivendo: false },
     lastRealContact: null,
     assessment: null,
     exclusions: [],

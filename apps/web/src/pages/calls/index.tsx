@@ -489,7 +489,7 @@ export function WrapupBar({ call, lead, action }: { call: CallSession; lead: Pic
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-call-wrapup">Nachbearbeitung{duration ? ` · Gespräch ${duration}` : ''}</p>
         <p className="truncate text-[13px] text-fg-muted">
-          {personLine(lead)} – Ergebnis wählen, Vorschau prüfen, freigeben. Die KI-Analyse kommt später in «Analysen zur Freigabe».
+          {personLine(lead)} – Ergebnis wählen (Vera schlägt es vor), Vorschau prüfen, freigeben. Die Analyse ergänzt Vera danach selbst.
         </p>
       </div>
       {action}

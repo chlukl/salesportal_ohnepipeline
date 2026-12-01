@@ -33,8 +33,10 @@ export const DEFAULT_SETTINGS: SettingsMap = {
   'booking.rules': DEFAULT_BOOKING_RULES,
   'calls.notReachedMailThreshold': { attempts: 3, withinDays: 14 },
   'campaign.lockMonths': 3,
+  'divendo.lockMonths': 3,
   'tasks.maxPerPersonPerDay': 3,
   'ai.monthlyBudgetUsd': 100,
+  'ai.autoApplyAnalysis': true,
 };
 
 export const DEFAULT_TEMPLATES: { key: string; label: string; kind: 'subject' | 'invitation' | 'mail' | 'briefing' | 'proposals'; subject: string | null; body: string }[] = [

@@ -13,6 +13,7 @@ import {
   RESULT_GROUP_LABELS,
   resultGroupShortcuts,
   type FollowUpRequirement,
+  type CallSuggestion,
   type ChangeSet,
   type Conflict,
   type Lead,
@@ -27,6 +28,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '@/app/api';
 import { useAuth } from '@/app/auth';
+import { resultIcon } from '@/app/resultIcons';
 import { useShortcut } from '@/app/shortcuts';
 import { toast } from '@/app/toast';
 import { Badge, Button, Card, Checkbox, cn, EmptyState, Input, Select, Skeleton, SkeletonText, Textarea } from '@/components/ui';
@@ -551,6 +553,34 @@ export function ResultPanel({ leadId, callSessionId = null, initialRule = null, 
     }
   }, [open.data, callSessionId, initialRule]);
 
+  // Vera's suggestion (INTENT 6.4 V2.4): poll while the analysis runs; once ready it preselects the result if Markus has
+  // not chosen yet – he only checks and approves. Markus never waits for it.
+  const suggestion = useQuery({
+    queryKey: ['ai', 'suggestion', callSessionId],
+    queryFn: () => api.get<{ suggestion: CallSuggestion | null }>(`/api/ai/calls/${callSessionId}/suggestion`),
+    enabled: !!callSessionId,
+    refetchInterval: (q) => {
+      const s = q.state.data?.suggestion;
+      if (s && !['pending', 'running'].includes(s.status)) return false;
+      return 5_000;
+    },
+    staleTime: 0,
+  });
+  const vera = suggestion.data?.suggestion ?? null;
+  const veraApplied = useRef(false);
+  useEffect(() => {
+    if (veraApplied.current || !vera?.resultGroup || cs?.status === 'pushed') return;
+    if (!rules.data?.items.some((r) => r.key === vera.resultGroup)) return;
+    veraApplied.current = true;
+    if (ruleKey) return; // Markus chose already – the banner offers Vera's view instead.
+    setRuleKey(vera.resultGroup);
+    setInput((i) => ({
+      ...i,
+      interest: i.interest ?? vera.interest,
+      followUpAt: i.followUpAt ?? (vera.nextStepDate && (vera.resultGroup === 'callback' || vera.resultGroup === 'later') ? `${vera.nextStepDate}T09:00:00.000Z` : null),
+    }));
+  }, [vera, ruleKey, cs?.status, rules.data]);
+
   const rule = rules.data?.items.find((r) => r.key === ruleKey) ?? null;
   const locked = !!cs && cs.results.some((r) => r.ok) && cs.status === 'failed';
 
@@ -661,7 +691,11 @@ export function ResultPanel({ leadId, callSessionId = null, initialRule = null, 
           <CheckCircle2 className="mt-0.5 size-5 shrink-0" aria-hidden />
           <div>
             <p className="font-semibold">Gespeichert: {rule?.label}</p>
-            <p className="text-[13px]">Alles ist im CRM und im Protokoll. Die KI-Analyse folgt später.</p>
+            <p className="text-[13px]">
+              {vera?.autoApply === 'applied'
+                ? 'Alles ist im CRM und im Protokoll. Vera hat die Analyse automatisch ergänzt.'
+                : 'Alles ist im CRM und im Protokoll. Vera ergänzt die Analyse automatisch, wenn sie zum Ergebnis passt.'}
+            </p>
           </div>
         </div>
         <PreviewBody changeSet={cs} />
@@ -672,6 +706,7 @@ export function ResultPanel({ leadId, callSessionId = null, initialRule = null, 
   return (
     <div className="space-y-5">
       {hint}
+      {vera && <VeraSuggestionBanner suggestion={vera} chosen={ruleKey} byKey={byKey} onTake={(key) => pick(key)} />}
       <div className="space-y-3">
         {GROUPS.map((g) => {
           const items = g.keys.map((k) => byKey.get(k)).filter((r): r is ResultGroupRule => !!r);
@@ -798,19 +833,63 @@ function FollowUpHint({ icon: Icon, text, actionLabel, onAction, children }: { i
   );
 }
 
+/** Vera's view of the call: running → small hint; ready → «Vera schlägt vor …», with «übernehmen» if Markus chose otherwise. */
+function VeraSuggestionBanner({
+  suggestion,
+  chosen,
+  byKey,
+  onTake,
+}: {
+  suggestion: CallSuggestion;
+  chosen: ResultGroupKey | null;
+  byKey: Map<ResultGroupKey, ResultGroupRule>;
+  onTake: (key: ResultGroupKey) => void;
+}) {
+  if (suggestion.status === 'pending' || suggestion.status === 'running') {
+    return (
+      <p className="flex items-center gap-2 rounded-md bg-surface-2 px-3 py-2 text-xs text-fg-muted">
+        <Sparkles className="size-3.5 animate-pulse text-primary" aria-hidden /> Vera wertet das Gespräch aus – das Ergebnis wird vorgeschlagen, sobald sie fertig ist. Du musst nicht warten.
+      </p>
+    );
+  }
+  if (!suggestion.resultGroup) return null;
+  const label = byKey.get(suggestion.resultGroup)?.label ?? RESULT_GROUP_LABELS[suggestion.resultGroup];
+  const same = chosen === suggestion.resultGroup;
+  return (
+    <div className={cn('rounded-md border px-3 py-2 text-[13px]', same ? 'border-primary/30 bg-primary-subtle' : 'border-warning/40 bg-warning-subtle')}>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium text-fg">
+        <Sparkles className="size-3.5 text-primary" aria-hidden />
+        {same ? 'Von Vera vorgeschlagen:' : 'Vera sieht eher:'} {label}
+        {suggestion.interest != null && <span className="font-normal text-fg-muted">· Interesse {INTEREST_SHORT[suggestion.interest]}</span>}
+        {!same && (
+          <Button size="sm" variant="secondary" className="ml-auto" onClick={() => onTake(suggestion.resultGroup!)}>
+            Übernehmen
+          </Button>
+        )}
+      </p>
+      {suggestion.summary && <p className="mt-1 line-clamp-2 text-xs text-fg-muted">{suggestion.summary}</p>}
+    </div>
+  );
+}
+
 function RuleButton({ rule, shortcut: key, active, onPick }: { rule: ResultGroupRule; shortcut?: string; active: boolean; onPick: (key: ResultGroupKey) => void }) {
   useShortcut(key ?? `__none_${rule.key}`, () => onPick(rule.key), { description: rule.label, group: 'Ergebnis', enabled: !!key, hidden: !key });
+  const Icon = resultIcon(rule.key);
   return (
     <button
       type="button"
       aria-pressed={active}
       onClick={() => onPick(rule.key)}
+      title={rule.description ?? rule.label}
       className={cn(
         'flex min-h-9 items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-left text-[13px] transition-colors',
         active ? 'border-primary bg-primary-subtle font-medium text-primary' : 'border-border-strong bg-surface text-fg hover:bg-surface-2',
       )}
     >
-      <span className="line-clamp-2">{rule.label}</span>
+      <span className="flex min-w-0 items-center gap-2">
+        <Icon className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-fg-subtle')} aria-hidden />
+        <span className="line-clamp-2">{rule.label}</span>
+      </span>
       {key && <kbd className="rounded bg-surface-3 px-1 font-sans text-[10px] text-fg-muted uppercase">{key}</kbd>}
     </button>
   );
