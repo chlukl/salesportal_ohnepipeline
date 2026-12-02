@@ -147,10 +147,8 @@ export function LoginPage() {
           </div>
           <p className="mt-10 flex items-center gap-2 text-xs text-white/50">
             powered by
-            <span className="inline-flex items-center gap-1.5 text-[15px] tracking-[0.04em] text-white/75">
-              <span className="rounded-[4px] bg-white/80 px-1 text-[11px] leading-[18px] font-bold text-[#323336]">KS:</span>
-              kallysoft
-            </span>
+            {/* White logo on transparent background (1177 × 286). */}
+            <img src="/kallysoft-logo.png" alt="kallysoft" width={1177} height={286} className="h-[22px] w-auto opacity-80" />
           </p>
         </section>
 
