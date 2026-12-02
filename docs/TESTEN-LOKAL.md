@@ -6,6 +6,7 @@ Zwei Stufen, beide ohne Docker:
 |---|---|---|
 | **1 · Demo** | ganzes Portal mit ~400 erfundenen Leads, alles simuliert | nichts |
 | **2 · Live-CRM** | echte Leads aus Dataverse, alles andere simuliert | Entra-App «Sales-Portal Dev» + Zertifikat (liegt bereit) |
+| **3 · Microsoft-Anmeldung** | wie Stufe 2, aber jede Person meldet sich mit ihrem Microsoft-Konto an (SSO) | zusätzlich Redirect-URI + delegierte Berechtigungen in Entra |
 
 Nur eine Stufe gleichzeitig starten (beide belegen die Ports 5173 und 3000).
 
@@ -139,7 +140,6 @@ Vorher Demo-Daten zurücksetzen (siehe oben): Nur neue Demo-Daten enthalten Dive
 
 #### Bekannte Abweichungen von INTENT V2.3
 - **Design pro Person:** INTENT will die Wahl pro Person; heute wird sie pro **Browser** gespeichert. Alle Dev-Benutzer im selben Browser teilen sich das Design.
-- **Microsoft-Anmeldung mit Zertifikat:** INTENT Abschnitt 8 sieht das vor; die Anmeldung kann heute nur Client-Secret (Hintergrundjobs und CRM-Zugriff können Zertifikat).
 
 #### Nicht testbar / noch nicht umgesetzt
 - Automatische Rückruf-Erkennung aus Teams-Anrufprotokollen (Flag `callbackDetection`): nicht umgesetzt, verpasste Rückrufe sind Demo-Daten
@@ -171,7 +171,7 @@ Das Portal liest und schreibt dann echte CRM-Daten. Kalender, Mail, Telefonie, T
 
 1. **App-Registrierung anlegen**: Entra Admin Center → *Identität → Anwendungen → App-Registrierungen → Neue
    Registrierung*. Name `Sales-Portal Dev`, «Nur Konten in diesem Organisationsverzeichnis». Redirect-URI leer lassen
-   (braucht es erst für die echte Microsoft-Anmeldung).
+   (braucht es erst für die Microsoft-Anmeldung, Stufe 3).
 2. **Zertifikat hochladen**: in der App → *Zertifikate & Geheimnisse → Zertifikate → Zertifikat hochladen* →
    `sales-portal-dev-lokal.cer`. Fingerabdruck mit dem obigen vergleichen.
 3. **API-Berechtigungen**: für Stufe 2 **keine** nötig. Dataverse erlaubt den App-Zugang über den
@@ -202,8 +202,8 @@ nennt genau, was fehlt.
 ### Gut zu wissen
 
 - **Wer handelt?** Mit dem Dev-Login laufen alle Aktionen als **Portal-App**, nicht als Person. Im CRM-Verlauf steht
-  dann die App als Autor. Die echte Anmeldung pro Person (Microsoft-Login) ist Stufe 3 und braucht zusätzlich ein
-  **Client-Secret**: Die Anmeldung im Portal unterstützt heute nur Secret, kein Zertifikat.
+  dann die App als Autor. Die echte Anmeldung pro Person (Microsoft-Login) ist Stufe 3, siehe unten. Sie nutzt
+  dasselbe Zertifikat, ein Client-Secret ist nicht nötig.
 - **Dev-Benutzer ≠ CRM-Benutzer.** Lukas/Markus/Manuel/Nico sind Demo-Benutzer. Ansichten, die nach «meinen» Leads oder
   Besitzern filtern, können deshalb leer sein. Das ist kein Fehler des CRM-Zugangs.
 - **Kein Risiko für Kunden:** Mail und Kalender sind simuliert, und `ENVIRONMENT_LABEL=Sandbox` sorgt dafür, dass Mails
@@ -211,6 +211,31 @@ nennt genau, was fehlt.
 - Die Live-Daten liegen in einer eigenen lokalen Datenbank (`apps/server/data/pglite-live`), getrennt vom Demo-Modus.
 - Zugang sperren: in Entra das Zertifikat löschen (oder den Anwendungsbenutzer in Dataverse deaktivieren). Ein bereits
   ausgestelltes Token gilt noch bis zu einer Stunde; danach kommt das Portal nicht mehr ins CRM.
+
+### Stufe 3: Microsoft-Anmeldung (SSO)
+
+Gleiche App-Registrierung und gleiches Zertifikat wie Stufe 2. Ein Client-Secret ist nicht nötig. In Entra zusätzlich:
+
+1. **Redirect-URI**: in der App → *Authentifizierung → Plattform hinzufügen → **Web*** →
+   `http://localhost:5173/api/auth/callback`. Später für den Server zusätzlich `https://<portal-adresse>/api/auth/callback`.
+   «Abmelde-URL» optional `http://localhost:5173/login`. Keine Häkchen bei «Zugriffstoken» / «ID-Token» (implizit):
+   Das Portal nutzt den Code-Flow mit PKCE.
+2. **API-Berechtigungen (delegiert)** → *Berechtigung hinzufügen*:
+   - Microsoft Graph: `openid`, `profile`, `email`, `offline_access`, `User.Read`
+   - Dynamics CRM: `user_impersonation` (damit Änderungen im CRM unter dem Namen der Person laufen)
+   - erst wenn Kalender und Mail live gehen: Graph `Calendars.ReadWrite.Shared`, `Mail.Send`
+   - danach **Administratorzustimmung erteilen**
+3. Optional: *Unternehmensanwendungen → Sales-Portal Dev → Eigenschaften → «Zuweisung erforderlich» = Ja* und nur
+   Lukas, Markus, Manuel und Nico zuweisen. Dann kommt niemand sonst bis zum Login.
+4. In `.env.live` ergänzen:
+   - `AUTH_MODE=entra` (statt `dev`)
+   - `TOKEN_ENC_KEY=` 32 zufällige Bytes als Base64 (verschlüsselt die Anmelde-Tokens in der lokalen Datenbank), z. B.
+     `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+   - `BOOTSTRAP_ADMIN_EMAILS=<dein Anmeldename>`: wird beim ersten Login automatisch Admin; die anderen Rollen
+     vergibst du danach im Portal unter Admin › Rollen
+
+Start wie Stufe 2. Die Login-Seite zeigt dann «Mit Microsoft anmelden». Jede Person braucht einen Dataverse-Benutzer mit
+passender Sicherheitsrolle. Was jemand im Portal ändert, steht im CRM unter dem eigenen Namen.
 
 ### Vor dem ersten Live-Test prüfen (Annahmen im Code)
 
