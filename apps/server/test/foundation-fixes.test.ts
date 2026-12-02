@@ -234,7 +234,7 @@ describe('Entra login – identity by oid, first link by UPN (members only), boo
       ...t.ctx.config,
       auth: {
         ...t.ctx.config.auth,
-        entra: { tenantId: TENANT, clientId: 'c', clientSecret: 's', scopes: [], redirectUri: '', postLogoutRedirectUri: '' },
+        entra: { tenantId: TENANT, clientId: 'c', clientSecret: 's', clientCertificate: null, scopes: [], redirectUri: '', postLogoutRedirectUri: '' },
         bootstrapAdminEmails: ['chefin@kallysoft.ch'],
       },
     };

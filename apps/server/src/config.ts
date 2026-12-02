@@ -146,7 +146,9 @@ export interface AppConfig {
     entra: {
       tenantId: string;
       clientId: string;
-      clientSecret: string;
+      /** Client credential for the code exchange: certificate (preferred, INTENT V2.3) or secret. */
+      clientSecret: string | null;
+      clientCertificate: { certPem: string; keyPem: string } | null;
       scopes: string[];
       redirectUri: string;
       postLogoutRedirectUri: string;
@@ -349,13 +351,16 @@ export function loadConfig(envInput: Record<string, string | undefined> = proces
   if (e.AUTH_MODE === 'entra') {
     if (!e.ENTRA_TENANT_ID) problems.push('ENTRA_TENANT_ID fehlt');
     if (!e.ENTRA_CLIENT_ID) problems.push('ENTRA_CLIENT_ID fehlt');
-    if (!e.ENTRA_CLIENT_SECRET) problems.push('ENTRA_CLIENT_SECRET fehlt');
+    const ssoCert = parseClientCertificate(e);
+    if (ssoCert.error) problems.push(ssoCert.error);
+    if (!e.ENTRA_CLIENT_SECRET && !ssoCert.cert && !ssoCert.error) problems.push('ENTRA_CLIENT_CERT/ENTRA_CLIENT_KEY (Zertifikat) oder ENTRA_CLIENT_SECRET fehlt (Anmeldung)');
     if (!e.TOKEN_ENC_KEY) problems.push('TOKEN_ENC_KEY fehlt (nötig für die verschlüsselte Token-Ablage)');
     if (!publicUrl) problems.push('PUBLIC_URL fehlt (Redirect-URI)');
     entra = {
       tenantId: e.ENTRA_TENANT_ID ?? '',
       clientId: e.ENTRA_CLIENT_ID ?? '',
-      clientSecret: e.ENTRA_CLIENT_SECRET ?? '',
+      clientSecret: ssoCert.cert ? null : (e.ENTRA_CLIENT_SECRET ?? null),
+      clientCertificate: ssoCert.cert,
       scopes: e.ENTRA_SCOPES.split(/\s+/).filter(Boolean),
       redirectUri: `${publicUrl}/api/auth/callback`,
       postLogoutRedirectUri: `${publicUrl}/login`,
@@ -430,6 +435,21 @@ export function loadConfig(envInput: Record<string, string | undefined> = proces
 const GUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAILBOX_RE = /^[^\s@<>()",;]+@[^\s@<>()",;]+\.[^\s@<>()",;]+$/;
 
+/** Certificate credential (PEM cert + private key) of the app registration, validated; null when not set. */
+function parseClientCertificate(e: z.output<typeof EnvSchema>): { cert: { certPem: string; keyPem: string } | null; error: string | null } {
+  if (!e.ENTRA_CLIENT_CERT && !e.ENTRA_CLIENT_KEY) return { cert: null, error: null };
+  if (!e.ENTRA_CLIENT_CERT || !e.ENTRA_CLIENT_KEY) {
+    return { cert: null, error: 'ENTRA_CLIENT_CERT und ENTRA_CLIENT_KEY müssen zusammen gesetzt sein (Zertifikat + privater Schlüssel)' };
+  }
+  try {
+    new X509Certificate(e.ENTRA_CLIENT_CERT);
+    createPrivateKey(e.ENTRA_CLIENT_KEY);
+    return { cert: { certPem: e.ENTRA_CLIENT_CERT, keyPem: e.ENTRA_CLIENT_KEY }, error: null };
+  } catch {
+    return { cert: null, error: 'ENTRA_CLIENT_CERT / ENTRA_CLIENT_KEY sind kein gültiges PEM-Zertifikat bzw. kein privater Schlüssel' };
+  }
+}
+
 /** Live settings + clear startup errors when a live adapter misses something (only for adapters set to live). */
 function buildLiveConfig(
   e: z.output<typeof EnvSchema>,
@@ -444,20 +464,9 @@ function buildLiveConfig(
   const allowedMailboxes = list(e.GRAPH_ALLOWED_MAILBOXES).map((m) => m.toLowerCase());
   const campaignSenderIds = list(e.DATAVERSE_CAMPAIGN_SENDER_IDS).map((g) => g.toLowerCase());
 
-  let clientCertificate: LiveConfig['clientCertificate'] = null;
-  if (e.ENTRA_CLIENT_CERT || e.ENTRA_CLIENT_KEY) {
-    if (!e.ENTRA_CLIENT_CERT || !e.ENTRA_CLIENT_KEY) {
-      if (anyMsLive) problems.push('ENTRA_CLIENT_CERT und ENTRA_CLIENT_KEY müssen zusammen gesetzt sein (Zertifikat + privater Schlüssel)');
-    } else {
-      try {
-        new X509Certificate(e.ENTRA_CLIENT_CERT);
-        createPrivateKey(e.ENTRA_CLIENT_KEY);
-        clientCertificate = { certPem: e.ENTRA_CLIENT_CERT, keyPem: e.ENTRA_CLIENT_KEY };
-      } catch {
-        if (anyMsLive) problems.push('ENTRA_CLIENT_CERT / ENTRA_CLIENT_KEY sind kein gültiges PEM-Zertifikat bzw. kein privater Schlüssel');
-      }
-    }
-  }
+  const parsedCert = parseClientCertificate(e);
+  const clientCertificate: LiveConfig['clientCertificate'] = parsedCert.cert;
+  if (parsedCert.error && anyMsLive) problems.push(parsedCert.error);
 
   if (anyMsLive) {
     const which = [crmLive ? 'CRM_ADAPTER' : null, adapters.calendar === 'live' ? 'CALENDAR_ADAPTER' : null, adapters.mail === 'live' ? 'MAIL_ADAPTER' : null]

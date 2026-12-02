@@ -866,7 +866,7 @@ API-Schlüssel), Dashboard, Admin, vier Designs. Rund 580 automatische Tests.
 
 | # | Punkt |
 |---|---|
-| A | SSO-Anmeldung per Zertifikat einbauen (heute nur Client-Secret; Hintergrundaufgaben können Zertifikat schon) |
+| A | ~~SSO-Anmeldung per Zertifikat einbauen~~ erledigt 02.12.2026: Anmeldung, CRM und Hintergrundaufgaben nutzen dasselbe Zertifikat (`ENTRA_CLIENT_CERT`/`ENTRA_CLIENT_KEY`), Client-Secret nur noch als Ausweichlösung; neue Login-Seite (geteilt, dunkel, «Mit Microsoft anmelden») |
 | B | Dataverse-Anbindung vervollständigen: Aufgaben, Rückruf-Suche, Telefonate, neue Filter; Buchung in `kls_buchung` schreiben |
 | C | CRM-Codes gegen die Sandbox prüfen (alle `kls_anrufergebnis`-Werte, Statuscodes Austausch/Zweitkontakt sind geschätzt) |
 | D | Vera-Weg klären und Webhook einschalten (offene Fragen 2 und 9) |

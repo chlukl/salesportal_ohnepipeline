@@ -1,4 +1,5 @@
 import { createHash, generateKeyPairSync, verify } from 'node:crypto';
+import { entraClientAuth } from '../src/auth/entra';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredTokens } from '../src/auth/tokens';
 import type { AppConfig } from '../src/config';
@@ -103,6 +104,36 @@ describe('app-only tokens (client credentials)', () => {
     expect(payload).toMatchObject({ iss: CLIENT, sub: CLIENT, aud: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token` });
     expect(payload.exp - payload.iat).toBe(600);
     expect(verify('sha256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(s, 'base64url'))).toBe(true);
+  });
+});
+
+describe('SSO login with certificate (auth/entra.ts)', () => {
+  it('the code exchange authenticates with the same client assertion instead of a secret', () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const fakeDer = Buffer.from('another-fake-certificate-der');
+    const cert = { certPem: `-----BEGIN CERTIFICATE-----
+${fakeDer.toString('base64')}
+-----END CERTIFICATE-----`, keyPem: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString() };
+    const entra = { tenantId: TENANT, clientId: CLIENT, clientSecret: null, clientCertificate: cert, scopes: [], redirectUri: '', postLogoutRedirectUri: '' };
+    const auth = entraClientAuth(entra, () => 1_800_000_000_000);
+    const body = new URLSearchParams({ grant_type: 'authorization_code' });
+    const tokenEndpoint = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`;
+    auth({ issuer: 'x', token_endpoint: tokenEndpoint }, { client_id: CLIENT }, body, new Headers());
+    expect(body.get('client_secret')).toBeNull();
+    expect(body.get('client_id')).toBe(CLIENT);
+    expect(body.get('client_assertion_type')).toBe('urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+    const [h, p, s] = (body.get('client_assertion') ?? '').split('.');
+    expect(JSON.parse(Buffer.from(h, 'base64url').toString()).x5t).toBe(createHash('sha1').update(fakeDer).digest('base64url'));
+    expect(JSON.parse(Buffer.from(p, 'base64url').toString())).toMatchObject({ aud: tokenEndpoint, iss: CLIENT, sub: CLIENT, iat: 1_800_000_000 });
+    expect(verify('sha256', Buffer.from(`${h}.${p}`), publicKey, Buffer.from(s, 'base64url'))).toBe(true);
+  });
+
+  it('without certificate the secret is used; without both it refuses', () => {
+    const entra = { tenantId: TENANT, clientId: CLIENT, clientSecret: 'secret', clientCertificate: null, scopes: [], redirectUri: '', postLogoutRedirectUri: '' };
+    const body = new URLSearchParams();
+    entraClientAuth(entra)({ issuer: 'x', token_endpoint: 'https://t' }, { client_id: CLIENT }, body, new Headers());
+    expect(body.get('client_secret')).toBe('secret');
+    expect(() => entraClientAuth({ ...entra, clientSecret: null })).toThrow(/no client credential/);
   });
 });
 

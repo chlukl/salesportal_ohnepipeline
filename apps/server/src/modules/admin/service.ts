@@ -452,8 +452,8 @@ const ADAPTER_LABELS: Record<keyof AppConfig['adapters'], string> = {
 export function secretDefs(config: AppConfig): { name: SecretName; label: string; configured: boolean }[] {
   const graphLive = config.adapters.calendar === 'live' || config.adapters.mail === 'live';
   return [
-    { name: 'entra_client_secret', label: 'Entra-App: Client-Geheimnis (Anmeldung, CRM)', configured: !!config.auth.entra },
-    { name: 'entra_certificate', label: 'Entra-App: Zertifikat/Geheimnis für Hintergrundaufgaben', configured: graphLive },
+    { name: 'entra_client_secret', label: 'Entra-App: Client-Geheimnis (nur falls kein Zertifikat)', configured: !!config.auth.entra?.clientSecret },
+    { name: 'entra_certificate', label: 'Entra-App: Zertifikat (Anmeldung, CRM, Hintergrundaufgaben)', configured: !!config.auth.entra?.clientCertificate || (graphLive && !!config.live.clientCertificate) || (config.adapters.crm === 'live' && !!config.live.clientCertificate) },
     { name: 'anthropic_api_key', label: 'Claude: API-Schlüssel', configured: !!config.ai.apiKey },
     { name: 'vera_api_key', label: 'Vera: API-Schlüssel', configured: !!config.vera.apiKey },
   ];
