@@ -1,14 +1,15 @@
 # Lokal testen
 
-Zwei Stufen, beide ohne Docker:
+Drei Stufen ohne Docker, dazu Docker als Generalprobe:
 
 | Stufe | Was | Braucht |
 |---|---|---|
 | **1 · Demo** | ganzes Portal mit ~400 erfundenen Leads, alles simuliert | nichts |
 | **2 · Live-CRM** | echte Leads aus Dataverse, alles andere simuliert | Entra-App «Sales-Portal Dev» + Zertifikat (liegt bereit) |
 | **3 · Microsoft-Anmeldung** | wie Stufe 2, aber jede Person meldet sich mit ihrem Microsoft-Konto an (SSO) | zusätzlich Redirect-URI + delegierte Berechtigungen in Entra |
+| **Docker** | wie Stufe 3, aber so, wie es auf dem Server läuft (Postgres, eigener Worker, Produktionsmodus) | Docker Desktop, Redirect-URI für Port 3000, siehe [DOCKER.md](DOCKER.md) |
 
-Nur eine Stufe gleichzeitig starten (beide belegen die Ports 5173 und 3000).
+Nur eine Stufe gleichzeitig starten (alle belegen Port 3000).
 
 ---
 
@@ -246,8 +247,10 @@ an `phonecall`, Tabelle `kls_buchung` und ihre Optionswerte, Kampagnen-Kennzeich
 
 ## Docker
 
-Das Image baut auf diesem PC fehlerfrei (`docker build` geprüft). Für den Funktionstest bringt Docker aber nichts:
-Der Container läuft wie auf dem Server (`NODE_ENV=production`) und verlangt deshalb Microsoft-Anmeldung mit
-Client-Secret, `https://` (TLS-Proxy davor) und Postgres. Der Dev-Login ist dort absichtlich gesperrt.
+Anleitung: [DOCKER.md](DOCKER.md). Docker läuft wie auf dem Server (`NODE_ENV=production`, Postgres, Worker als
+eigener Container, nur «Mit Microsoft anmelden»). Lokal auf `http://localhost:3000`, mit demselben Zertifikat wie
+Stufe 2 und 3, ohne Client-Secret.
 
-Sinnvoll als **Generalprobe vor dem Server-Deployment**, wenn Stufe 2 läuft und ein Client-Secret für die Dev-App existiert.
+Geprüft am 03.12.2026 mit Platzhalter-Werten für Tenant und Dataverse: Image baut, App, Worker und Postgres
+starten «healthy», Migrationen laufen, Startpunkt «Letzter Kontakt» wird gesetzt, Login-Seite zeigt «Mit Microsoft
+anmelden». Die echte Anmeldung und der CRM-Zugriff brauchen noch die Werte aus Entra.

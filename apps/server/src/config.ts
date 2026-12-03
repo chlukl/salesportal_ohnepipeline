@@ -339,7 +339,11 @@ export function loadConfig(envInput: Record<string, string | undefined> = proces
       'TRUST_PROXY: false oder die Adresse(n) des Reverse Proxy (IP/CIDR, Komma-getrennt, z. B. 172.18.0.1) – «true» (allen vertrauen) und Stufenzahlen sind nicht erlaubt',
     );
   }
-  if (isProd && publicUrl && !publicUrl.startsWith('https://')) problems.push('PUBLIC_URL muss in Produktion https:// sein');
+  // http only on this machine (local Docker test, http://localhost:3000): traffic never leaves the computer, Entra accepts
+  // http redirect URIs only for localhost, and browsers treat localhost as a secure context (Secure cookies work).
+  if (isProd && publicUrl && !publicUrl.startsWith('https://') && !isLocalUrl(publicUrl)) {
+    problems.push('PUBLIC_URL muss in Produktion https:// sein (Ausnahme: http://localhost für den lokalen Test)');
+  }
 
   // --- Token encryption + Entra ---------------------------------------------------------------------------------
   let tokenEncKey: Buffer | null = null;

@@ -871,6 +871,6 @@ API-Schlüssel), Dashboard, Admin, vier Designs. Rund 580 automatische Tests.
 | C | CRM-Codes gegen die Sandbox prüfen (alle `kls_anrufergebnis`-Werte, Statuscodes Austausch/Zweitkontakt sind geschätzt) |
 | D | Vera-Weg klären und Webhook einschalten (offene Fragen 2 und 9) |
 | E | Claude-API-Schlüssel mit Kostendeckel hinterlegen (offene Frage 3) |
-| F | Docker auf dem Server erstmals starten (bisher nicht ausgeführt), zuerst mit Demo-Daten, dann Sandbox |
+| F | Docker auf dem Server erstmals starten. Lokal geprüft 03.12.2026 (Zertifikat statt Secret, `docs/DOCKER.md`); offen: echte Entra-Werte, dann Server mit TLS-Proxy |
 | G | Feiertage bei Arbeitstagen (Aufgaben-Regeln, Nachfassen) berücksichtigen |
 | H | Testtag mit Markus in der Sandbox (6.0) |

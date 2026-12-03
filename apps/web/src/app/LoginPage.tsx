@@ -167,7 +167,9 @@ export function LoginPage() {
 
             {error && (
               <div role="alert" className="mt-4 rounded-lg border border-red-400/30 bg-red-500/10 px-3.5 py-2.5 text-[13px] text-red-200">
-                Die Anmeldung hat nicht geklappt. Bitte nochmals versuchen.
+                {error === 'microsoft'
+                  ? 'Microsoft-Anmeldung gerade nicht erreichbar. Bitte nochmals versuchen; falls es bleibt, beim Admin melden.'
+                  : 'Die Anmeldung hat nicht geklappt. Bitte nochmals versuchen.'}
               </div>
             )}
 

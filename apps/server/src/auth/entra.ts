@@ -86,7 +86,15 @@ function flowCookieOptions(config: AppConfig) {
 export async function startLogin(request: FastifyRequest, reply: FastifyReply, config: AppConfig): Promise<void> {
   const entra = config.auth.entra;
   if (!entra) throw new Error('Entra is not configured');
-  const oidcConfig = await getOidcConfiguration(config);
+  let oidcConfig: oidc.Configuration;
+  try {
+    oidcConfig = await getOidcConfiguration(config);
+  } catch (err) {
+    // Microsoft not reachable or tenant/app misconfigured: back to the login page instead of a bare 500.
+    request.log.error({ err: err instanceof Error ? { name: err.name, message: safeErrorMessage(err) } : undefined }, 'entra discovery failed');
+    reply.redirect('/login?fehler=microsoft', 302);
+    return;
+  }
   const verifier = oidc.randomPKCECodeVerifier();
   const challenge = await oidc.calculatePKCECodeChallenge(verifier);
   const state = oidc.randomState();

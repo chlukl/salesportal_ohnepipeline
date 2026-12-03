@@ -48,18 +48,16 @@ Migrationen werden beim Start automatisch angewendet (Postgres: mit Advisory-Loc
 
 ## Betrieb mit Docker
 
+Schritt für Schritt (lokaler Test und Server): [docs/DOCKER.md](docs/DOCKER.md).
+
 ```bash
-mkdir secrets
-node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))" > secrets/session_secret.txt
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"   > secrets/token_enc_key.txt
-node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))" > secrets/db_password.txt
-# Entra-Client-Secret und Claude-API-Key aus dem Passwort-Tresor:
-#   secrets/entra_client_secret.txt, secrets/anthropic_api_key.txt
-cp .env.example .env          # PUBLIC_URL, TRUST_PROXY, ENTRA_TENANT_ID, ENTRA_CLIENT_ID, DATAVERSE_URL … setzen
-# TRUST_PROXY = Adresse des TLS-Proxy aus Sicht des Containers (Proxy auf dem Host: Gateway des Compose-Netzes,
-#   docker network inspect <projekt>_internal → Gateway, z.B. 172.18.0.1)
-docker compose up -d --build
+node scripts/docker-secrets.mjs          # secrets/*.txt (Session, Token-Schlüssel, DB-Passwort; Claude/Vera leer)
+cp .env.docker.example .env.docker       # PUBLIC_URL, TRUST_PROXY, ENTRA_*, Zertifikatspfade, DATAVERSE_URL setzen
+docker compose --env-file .env.docker up -d --build
 ```
+
+Das Zertifikat der App-Registrierung (`cert.pem`, `key.pem`) bleibt ausserhalb des Projekts; compose bindet es über
+`ENTRA_CLIENT_CERT_PATH` / `ENTRA_CLIENT_KEY_PATH` als Docker-Secret ein. Ein Client-Secret ist nicht nötig.
 
 - `app`: API + Web, Port 3000 (standardmässig nur an `127.0.0.1` gebunden – TLS-Reverse-Proxy davor, Zugang nur intern/VPN)
 - `worker`: Hintergrundjobs (gleiches Image, `node apps/server/dist/worker.js`)
