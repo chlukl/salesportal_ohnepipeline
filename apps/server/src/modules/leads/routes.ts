@@ -8,7 +8,7 @@
  *   GET    /api/leads/options → filter values (Branchen, Kategorien, Kantone, Themen, Besitzer, Kampagnen)
  *   GET    /api/leads/filters · POST /api/leads/filters · PUT /api/leads/filters/:id · DELETE /api/leads/filters/:id
  */
-import { GRADES, type Lead, type LeadQuery, type Paged } from '@sales-portal/shared';
+import { GRADES, LAST_CONTACT_FILTERS, type Lead, type LeadQuery, type Paged } from '@sales-portal/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { ROLESETS, requireRoles } from '../../auth/rbac';
@@ -37,6 +37,7 @@ export const LeadQuerySchema = z.object({
   ratingCategories: csv(z.coerce.number().int()),
   statusCodes: csv(z.coerce.number().int()),
   noContactSinceDays: z.coerce.number().int().min(0).max(3650).optional(),
+  lastContact: z.enum(LAST_CONTACT_FILTERS).optional(),
   subjects: csv(z.string().max(200)),
   leadSources: csv(z.coerce.number().int()),
   leadSupport: csv(z.coerce.number().int()),

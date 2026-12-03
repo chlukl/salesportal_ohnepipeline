@@ -12,11 +12,13 @@ import type {
   CrmTask,
   IsoDateTime,
   Lead,
+  LeadContactState,
   LeadQuery,
   Paged,
   PhoneCall,
   PhoneCallFilter,
   PhoneMatch,
+  SyncActivity,
   TaskFilter,
   TimelineItem,
 } from '@sales-portal/shared';
@@ -84,4 +86,18 @@ export interface CrmAdapter {
 
   listUsers(): Promise<CrmUser[]>;
   getFilterOptions(): Promise<CrmFilterOptions>;
+
+  // «Letzter Kontakt» (V2.5, lastcontact module) --------------------------------------------------------------------
+  /**
+   * Calls, mails, appointments and notes modified after `since` (nightly delta): activities regarding a lead and
+   * incoming mails without regarding record (assigned via the sender address).
+   */
+  listContactSyncActivities(scope: { since: IsoDateTime }): Promise<SyncActivity[]>;
+  /** Leads with their stored «Letzter Kontakt», by id and/or e-mail address. */
+  listLeadContactStates(scope: { leadIds?: CrmId[]; emails?: string[] }): Promise<LeadContactState[]>;
+  /**
+   * Write only `kls_letzter_kontakt`, only forward: re-read right before the write, a later CRM value is kept.
+   * No note, no activity.
+   */
+  writeLastContact(leadId: CrmId, value: IsoDateTime, actor: Actor): Promise<{ written: boolean; crmValue: IsoDateTime | null }>;
 }

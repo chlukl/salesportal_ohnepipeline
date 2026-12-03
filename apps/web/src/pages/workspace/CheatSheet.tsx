@@ -62,11 +62,14 @@ export function CheatSheet({ data }: { data: WorkspaceData }) {
 /** «Vorgeschichte in einer Zeile». */
 export function HistoryLine({ data }: { data: WorkspaceData }) {
   const { lead, openTasks, campaignMails } = data;
+  // Date from the CRM field «Letzter Kontakt» (V2.5); kind, person and result still from the activities. The field is
+  // not backfilled – while it is empty, the newest real contact from the activities is shown.
+  const at = lead.kls_letzter_kontakt ?? lead.lastRealContact?.at ?? null;
   const c = lead.lastRealContact;
   const parts: string[] = [];
   parts.push(
-    c
-      ? `Letzter Kontakt ${formatZurich(c.at, 'dd.MM.yyyy')}${c.byName ? ` (${c.byName})` : ''}${c.resultCode != null ? `: ${optionLabel('kls_anrufergebnis', c.resultCode)}` : c.summary ? `: ${c.summary}` : ''}`
+    at
+      ? `Letzter Kontakt ${formatZurich(at, 'dd.MM.yyyy')}${c?.byName ? ` (${c.byName})` : ''}${c?.resultCode != null ? `: ${optionLabel('kls_anrufergebnis', c.resultCode)}` : c?.summary ? `: ${c.summary}` : ''}`
       : 'Noch nie erreicht',
   );
   if (openTasks[0]) parts.push(`offene Aufgabe «${openTasks[0].subject}»${openTasks[0].dueAt ? ` bis ${formatZurich(openTasks[0].dueAt, 'dd.MM.')}` : ''}`);

@@ -59,6 +59,28 @@ export function decodeJwtPayload(token: string): Record<string, unknown> | null 
 const b64url = (buf: Buffer | string) => Buffer.from(buf).toString('base64url');
 
 /** DER bytes of the first certificate in a PEM string. */
+const assertionKeys = new Map<string, { key: KeyObject; x5t: string; x5tS256: string }>();
+
+/**
+ * Signed client assertion (RFC 7523, RS256 + x5t / x5t#S256) for a certificate credential of the app registration.
+ * Used for app-only and delegated token requests (live adapters) and for the SSO login (auth/entra.ts).
+ */
+export function buildClientAssertion(cert: { certPem: string; keyPem: string }, clientId: string, audience: string, nowMs: number): string {
+  let k = assertionKeys.get(cert.certPem);
+  if (!k) {
+    // Thumbprint = hash of the certificate's DER bytes (config validation already parsed it as X.509).
+    const der = pemToDer(cert.certPem);
+    k = { key: createPrivateKey(cert.keyPem), x5t: b64url(createHash('sha1').update(der).digest()), x5tS256: b64url(createHash('sha256').update(der).digest()) };
+    assertionKeys.set(cert.certPem, k);
+  }
+  const nowSec = Math.floor(nowMs / 1000);
+  const header = { alg: 'RS256', typ: 'JWT', x5t: k.x5t, 'x5t#S256': k.x5tS256 };
+  const payload = { aud: audience, iss: clientId, sub: clientId, jti: randomUUID(), nbf: nowSec - 60, iat: nowSec, exp: nowSec + 600 };
+  const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
+  const signature = sign('sha256', Buffer.from(input), k.key);
+  return `${input}.${b64url(signature)}`;
+}
+
 export function pemToDer(pem: string): Buffer {
   const m = pem.match(/-----BEGIN CERTIFICATE-----([\s\S]+?)-----END CERTIFICATE-----/);
   if (!m) throw new Error('no certificate in PEM');
@@ -68,7 +90,6 @@ export function pemToDer(pem: string): Buffer {
 export class EntraTokenService {
   private readonly cache = new Map<string, CachedToken>();
   private readonly inflight = new Map<string, Promise<string>>();
-  private assertionKey: { key: KeyObject; x5t: string; x5tS256: string } | null = null;
   private warnedDevFallback = false;
 
   constructor(
@@ -161,29 +182,7 @@ export class EntraTokenService {
   clientAssertion(): string {
     const cert = this.config.live.clientCertificate;
     if (!cert) throw new Error('no client certificate configured');
-    if (!this.assertionKey) {
-      // Thumbprint = hash of the certificate's DER bytes (config validation already parsed it as X.509).
-      const der = pemToDer(cert.certPem);
-      this.assertionKey = {
-        key: createPrivateKey(cert.keyPem),
-        x5t: b64url(createHash('sha1').update(der).digest()),
-        x5tS256: b64url(createHash('sha256').update(der).digest()),
-      };
-    }
-    const nowSec = Math.floor(this.now() / 1000);
-    const header = { alg: 'RS256', typ: 'JWT', x5t: this.assertionKey.x5t, 'x5t#S256': this.assertionKey.x5tS256 };
-    const payload = {
-      aud: this.tokenEndpoint,
-      iss: this.config.live.clientId,
-      sub: this.config.live.clientId,
-      jti: randomUUID(),
-      nbf: nowSec - 60,
-      iat: nowSec,
-      exp: nowSec + 600,
-    };
-    const input = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(payload))}`;
-    const signature = sign('sha256', Buffer.from(input), this.assertionKey.key);
-    return `${input}.${b64url(signature)}`;
+    return buildClientAssertion(cert, this.config.live.clientId, this.tokenEndpoint, this.now());
   }
 
   private async postToken(params: Record<string, string>, delegated: boolean): Promise<TokenEndpointResponse & { access_token: string }> {

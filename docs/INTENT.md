@@ -1,6 +1,6 @@
 # Intent: Sales-Portal (vom CRM-Lead zum Termin) – Version 2
 
-Stand 01.12.2026 (V2.4) · Grundlage: Intent «Sales-Portal (vom Lead zum Termin)» vom 07.11.2026 (Nico), Lukas' Vorgaben vom 17.11.2026, Ergänzungen und Review vom 20.11.2026, Änderungswünsche nach dem ersten Prototyp vom 21.11.2026.
+Stand 01.12.2026 (V2.5) · Grundlage: Intent «Sales-Portal (vom Lead zum Termin)» vom 07.11.2026 (Nico), Lukas' Vorgaben vom 17.11.2026, Ergänzungen und Review vom 20.11.2026, Änderungswünsche nach dem ersten Prototyp vom 21.11.2026.
 Dieses Dokument beschreibt das **Was und Warum**. Framework und Code entscheidet die Entwicklung. Basis ist das bestehende Portal
 (Abschnitt 9), das auf diesen Intent angepasst wird.
 
@@ -70,6 +70,15 @@ Dieses Dokument beschreibt das **Was und Warum**. Framework und Code entscheidet
 | Divendo | Divendo-Leads erscheinen wie Kampagnen-Leads erst nach einer Frist ohne Aktivität in der Anrufliste (Standard **3 Monate**, im Admin einstellbar, z. B. 2), danach mit Abzeichen «von Divendo». Gezählt wird dieselbe Aktivität wie bei der Kampagne; ohne Aktivität gilt das Erstelldatum | 5, 6.1, 6.14 |
 | Vera setzt das Ergebnis | Vera schlägt das Ergebnis in der Nachbearbeitung vor (vorausgewählt, sobald die Analyse fertig ist; Markus prüft nur und gibt frei). Stimmt die Analyse mit dem freigegebenen Ergebnis überein und enthält nur Zusammenfassung, Interesse, Entscheider und Bewertung, **ergänzt das Portal sie ohne Klick** (Protokoll «Vera (automatisch)»). Abweichendes Ergebnis, neue Kontaktdaten, neue Person oder Vorbereitung für einen Termin bleiben in «Analysen zur Freigabe», dort sind die Vorschläge vorausgewählt. Im Admin abschaltbar. Ausnahme vom Grundsatz «Keine Änderung ohne Freigabe» (Abschnitt 5), bewusst entschieden für weniger Aufwand und einheitlichere Felder | 5, 6.4, 6.9, 6.14 |
 | Icons statt Text | Ergebnisgruppen mit Icon; Reiter der Pendenzen und der Anrufhistorie zeigen Icon und Zahl, der Name steht im Tooltip und beim aktiven Reiter | 6.0 |
+
+**Ergänzungen V2.5 (01.12.2026, Entscheid Lukas: Feld «Letzter Kontakt»):**
+
+| Thema | Neu | Abschnitt |
+|---|---|---|
+| Feld «Letzter Kontakt» | Am Lead gibt es `kls_letzter_kontakt` (Datum und Uhrzeit, Sandbox und Prod, im CRM-Formular schreibgeschützt, Spalte in «Anrufliste nach Lead-Score»). **Nur das Portal setzt es**: sofort mit dem CRM-Push (Anruf mit Ergebnis, gesendete Mail; erscheint in der Vorschau alt → neu; «Nicht erreicht» ändert es nie) und jede Nacht ab 02:00 für Kontakte ausserhalb des Portals (Delta seit dem letzten Lauf: Outlook-Mails, Antworten von Kunden, Termine, Notizen). Leer = seit Einführung kein echter Kontakt erfasst. Ersetzt den Entscheid vom 17.11.2026 «Portal rechnet aus Aktivitäten» | 5, 6.1, 6.9, 8 |
+| Regeln beim Schreiben | nur vorwärts (nie ein älterer Wert über einen jüngeren), keine Notiz und keine Aktivität; ist der CRM-Wert seit dem Entwurf jünger geworden, bleibt er; geschlossene Leads führt der nächtliche Abgleich nicht nach. «Rückgängig» nach einem Push setzt auch dieses Feld zurück, solange es seither niemand geändert hat | 5, 6.9 |
+| Kein Erstlauf | Entscheid Lukas 01.12.2026: **nicht rückwirkend setzen**. Das Feld füllt sich ab Einführung nach und nach (Anrufe und Mails aus dem Portal, nächtlicher Abgleich ab dem Startpunkt). Der erste Hintergrundlauf setzt nur den Startpunkt, ältere Aktivitäten werden nie nachgetragen. Admin › «Letzter Kontakt» zeigt Startpunkt, Läufe und Protokoll, «Abgleich jetzt» holt das Delta sofort. Automatisierte Kampagnen setzen das Feld nicht (vernachlässigt) | 6.14 |
+| Anzeige | Spalte «Letzter Kontakt» (Datum + «vor X Tagen», sortierbar, leer = «–»), Filter leer · älter als 30 / 90 / 180 Tage · in den letzten 30 Tagen (gleiche Abfrage wie der Spaltenfilter der CRM-Ansicht, speicherbar), «Vorgeschichte in einer Zeile» mit dem Datum aus dem Feld, Kontaktpause rechnet mit dem Feld. Solange das Feld leer ist, zeigen «Vorgeschichte» und Kontaktpause den letzten echten Kontakt aus den Aktivitäten; Filter und Sortierung nur das Feld | 6.1, 6.2, 6.13 |
 
 ---
 
@@ -197,16 +206,27 @@ NACH DEM TERMIN-BUCHEN             ▼
   → Anrufstatus + Aufgabe). Die KI schlägt nur vor; ohne Markus' Klick setzt das Portal keinen Anrufstatus und kein Rating.
   Rating allein ist keine Absage (`REGEL_AUFGABEN.md`).
 - **Keine Änderung ohne Freigabe**: Jeder CRM-Push zeigt vorher alt → neu. Ausnahmen: reine Hintergrundaufgaben ohne Lead-Felder
-  (Blocker setzen, Absagen erkennen, Gesprächsdauer nachtragen), der Klick «Nicht erreicht», der selbst als Freigabe gilt (6.2), und
-  die Vera-Analyse, wenn sie zum freigegebenen Ergebnis passt (V2.4, 6.4, im Admin abschaltbar).
+  (Blocker setzen, Absagen erkennen, Gesprächsdauer nachtragen), der Klick «Nicht erreicht», der selbst als Freigabe gilt (6.2),
+  die Vera-Analyse, wenn sie zum freigegebenen Ergebnis passt (V2.4, 6.4, im Admin abschaltbar), und der nächtliche Abgleich von
+  «Letzter Kontakt» (V2.5): Er schreibt nur dieses eine Feld, ohne Vorschau, mit Protokoll in der Portal-Datenbank (Lead, alter
+  Wert, neuer Wert, Quelle mit Aktivitäts-ID und Art, Zeitpunkt).
 - **ICP immer aus einer Quelle**: Das Portal hat keine eigene ICP-Liste, es übernimmt den jeweils gültigen Stand aus `scoring-regeln/`
   bzw. der Pipeline. Beispiel: Am 17.11.2026 wurde die öffentliche Hand in Prod wieder geöffnet. `scoring-regeln/README.md`,
   `lead_pruefung.py` und `CLAUDE.md` schliessen sie noch aus und müssen nachgeführt werden (Lead-Bereinigung).
 - **Gleiche Score-Logik**: kein eigenes Scoring im Portal. Neu bewerten nur auf Wunsch, dann überschreiben (Abschnitt 1 der Scoring-Regeln).
 - **Notizen** des Portals beginnen mit «Sales-Portal:» und zählen nicht als echte Aktivität (wie die Pipeline-Notizen).
-- **Echter Kontakt** (eine Definition für «Letzter Kontakt» und die Aufgaben-Regeln): Anruf, bei dem jemand erreicht wurde
-  (`kls_anrufergebnis` ausser «Nicht erreicht» und «Falsche Nummer»), Notiz mit Text, gesendete Mail, Termin. Für ältere Anrufe ohne
-  Ergebnis gilt wie bisher «Anruf ≥ 4 Min.». `scoring-regeln/` und `REGEL_AUFGABEN.md` werden nachgeführt (offene Frage 12).
+- **Echter Kontakt** (eine Definition für «Letzter Kontakt» und die Aufgaben-Regeln, eine Funktion im Backend): Anruf, bei dem jemand
+  erreicht wurde (`kls_anrufergebnis` ausser «Nicht erreicht» und «Falsche Nummer»), gesendete persönliche Mail an den Lead,
+  **empfangene Mail vom Lead** (Antwort des Kunden; auch ohne «Bezug» im CRM, zugeordnet über die Absenderadresse = `emailaddress1`
+  des Leads, V2.5), Termin mit dem Lead, sobald er stattgefunden hat (Beginn ≤ jetzt, nicht abgesagt), Notiz mit Text. Für ältere
+  Anrufe ohne Ergebnis gilt wie bisher «Anruf ≥ 4 Min.» (30 Min. ist der Standardwert und zählt nicht). **Zählt nicht**: «Nicht
+  erreicht», «Falsche Nummer», reine Feldänderungen am Lead, Kampagnen-Mails (Lemlist, Besitzer «# svc-d365sales-3rdparty») und
+  Massenmails, Öffnungen, Klicks, Notizen mit «Sales-Portal:» und Pipeline-Notizen (Lead-Bereinigung, Kontakt-Research,
+  Divendo-Coldcall, Research BC/NAV, Anrufstatus nachgetragen). Zeitpunkt: Anruf = Ende des Anrufs, Mail = Sende-/Empfangszeit,
+  Termin = Beginn, Notiz = Erstellt am. Der jüngste echte Kontakt steht im Feld `kls_letzter_kontakt` (V2.5).
+  `scoring-regeln/` und `REGEL_AUFGABEN.md` werden nachgeführt (offene Frage 12).
+- **Kontaktpause**: letzter echter Kontakt (Feld `kls_letzter_kontakt`, solange leer aus den Aktivitäten) vor weniger als 3 Monaten und kein vereinbarter nächster
+  Schritt (offene Aufgabe, Rückruf-Status, Termin vereinbart oder vorgeschlagen) → «Kontaktpause bis …» (nach «Hat Partner» 6 Monate).
 - **Gesperrt / ausgeblendet** in der Anrufliste: automatisierte Kampagne (bis 3 Monate ohne Aktivität, siehe unten), Divendo-Coldcall (bis 3 Monate ohne Aktivität, V2.4), Zweitkontakt (ausgeblendet, aber anrufbar, wenn gezielt geöffnet, V2.4), geschlossene Leads,
   «Nicht mehr kontaktieren», «Gleiche Domain in Bearbeitung», bestehende Firma im CRM (Besitzer informieren).
 - **Automatisierte Kampagne vorsichtig behandeln** (Entscheid Lukas 20.11.2026): Ein Kampagnen-Lead erscheint erst in der Anrufliste,
@@ -271,7 +291,7 @@ Vorschläge für Filter aus den vorhandenen Daten:
 | Anrufstatus | `kls_callstatus` | z. B. nur «Nicht erreicht» nochmals |
 | Bewertung Sales | `kls_rating_category` | z. B. «Später wieder melden» |
 | Statusgrund | Neu, Kontaktiert, Austausch | |
-| Letzter Kontakt | jüngster echter Kontakt (Abschnitt 5) | Kontaktpause sichtbar machen |
+| Letzter Kontakt | Feld `kls_letzter_kontakt` (jüngster echter Kontakt, Abschnitt 5): leer (seit Einführung kein Kontakt) · älter als 30 / 90 / 180 Tage · in den letzten 30 Tagen; gleiche Abfrage wie der Spaltenfilter der CRM-Ansicht | Kontaktpause sichtbar machen, lange nicht kontaktierte Leads finden |
 | Thema / Quelle | `subject`, `leadsourcecode`, `kls_lead_support` | Kampagnen, Divendo, BC/NAV-Research |
 | Kampagne | Kampagnen-Zugehörigkeit, letzte Kampagnen-Aktivität | gesperrt bis 3 Monate ohne Aktivität (Abschnitt 5), danach filterbar, Abzeichen «aus Kampagne» |
 | Rolle der Ansprechperson | aus `jobtitle` (GL, IT, Finanzen/Betrieb …) | Entscheider zuerst |
@@ -649,7 +669,7 @@ und Formularfunktionen (intelligentes Einfügen) stehen im Portal nicht zur Verf
 |---|---|
 | Tabelle `kls_buchung` (Termin-ID, `iCalUId`, Event-ID, Lead, Sales, Start, Status gebucht/abgesagt/verschoben/durchgeführt, Herkunft Coldcall/Kampagne, Blocker-IDs) | sichere Erkennung unabhängig vom Betreff («Ideen für später» im Terminplaner) |
 | Telefonanruf: `kls_anrufergebnis` (Auswahl = Ergebnisgruppe), `kls_interesse` (0–3), `kls_transkript_link` | Auswertung je Anruf statt nur letzter Stand (CRM-Analyse M5) |
-| keine neuen Lead-Felder für «Letzter Anruf» | Entscheid Lukas 17.11.: kein solches Feld; Portal rechnet aus den Aktivitäten |
+| Lead: `kls_letzter_kontakt` «Letzter Kontakt» (Datum und Uhrzeit, Benutzer lokal, Überwachung an, im Formular schreibgeschützt) | Entscheid Lukas 01.12.2026, ersetzt «keine Lead-Felder für Letzter Anruf» vom 17.11.: jüngster echter Kontakt; nur das Portal setzt es (Push und nächtlicher Abgleich), kein Rollup, kein Flow, kein Plugin |
 | Anrufstatus 845140009 «Termin vorgeschlagen» | in 6.5 verwendet; gibt es in der Sandbox, in Prod vor Etappe 2 prüfen (heute wird «Termin vorgeschlagen» von Hand gesetzt) |
 
 ---
@@ -846,11 +866,11 @@ API-Schlüssel), Dashboard, Admin, vier Designs. Rund 580 automatische Tests.
 
 | # | Punkt |
 |---|---|
-| A | SSO-Anmeldung per Zertifikat einbauen (heute nur Client-Secret; Hintergrundaufgaben können Zertifikat schon) |
+| A | ~~SSO-Anmeldung per Zertifikat einbauen~~ erledigt 02.12.2026: Anmeldung, CRM und Hintergrundaufgaben nutzen dasselbe Zertifikat (`ENTRA_CLIENT_CERT`/`ENTRA_CLIENT_KEY`), Client-Secret nur noch als Ausweichlösung; neue Login-Seite (geteilt, dunkel, «Mit Microsoft anmelden») |
 | B | Dataverse-Anbindung vervollständigen: Aufgaben, Rückruf-Suche, Telefonate, neue Filter; Buchung in `kls_buchung` schreiben |
 | C | CRM-Codes gegen die Sandbox prüfen (alle `kls_anrufergebnis`-Werte, Statuscodes Austausch/Zweitkontakt sind geschätzt) |
 | D | Vera-Weg klären und Webhook einschalten (offene Fragen 2 und 9) |
 | E | Claude-API-Schlüssel mit Kostendeckel hinterlegen (offene Frage 3) |
-| F | Docker auf dem Server erstmals starten (bisher nicht ausgeführt), zuerst mit Demo-Daten, dann Sandbox |
+| F | Docker auf dem Server erstmals starten. Lokal geprüft 03.12.2026 (Zertifikat statt Secret, `docs/DOCKER.md`); offen: echte Entra-Werte, dann Server mit TLS-Proxy |
 | G | Feiertage bei Arbeitstagen (Aufgaben-Regeln, Nachfassen) berücksichtigen |
 | H | Testtag mit Markus in der Sandbox (6.0) |

@@ -17,9 +17,10 @@ import { addDays } from 'date-fns';
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { multiOptionLabels, optionLabel, STATE, STATUS, type OptionSetName } from './i18n';
 import { normalizePhone, toCrmPhone } from './phone';
+import { callResultSetsLastContact, isLaterContact, LAST_CONTACT_FIELD, LAST_CONTACT_LABEL } from './lastContact';
 import { PORTAL_NOTE_PREFIX } from './realContact';
 import { addWorkdays, applyTaskRules, type TaskProposal } from './taskRules';
-import { ZURICH_TZ, zurichDayDiff } from './time';
+import { formatZurich, ZURICH_TZ, zurichDayDiff } from './time';
 import type {
   ActivityOp,
   Actor,
@@ -115,7 +116,11 @@ export const LEAD_FIELD_LABELS: Partial<Record<keyof LeadRecord, string>> = {
   donotbulkemail: 'Keine Massen-Mails',
   kls_competitor: 'Mitbewerber',
   kls_salutation: 'Anrede',
+  kls_letzter_kontakt: LAST_CONTACT_LABEL,
 };
+
+/** Date-time fields shown as «dd.MM.yyyy HH:mm» (Zurich) in the preview. */
+const DATE_TIME_FIELDS = new Set<string>([LAST_CONTACT_FIELD]);
 
 const FIELD_OPTION_SET: Partial<Record<string, OptionSetName>> = {
   kls_callstatus: 'kls_callstatus',
@@ -135,6 +140,7 @@ export function displayFieldValue(field: string, value: unknown, names?: Record<
   if (set && Array.isArray(value)) return multiOptionLabels(set, value as number[]).join(', ');
   if (set && typeof value === 'number') return optionLabel(set, value);
   if (typeof value === 'boolean') return value ? 'Ja' : 'Nein';
+  if (DATE_TIME_FIELDS.has(field) && typeof value === 'string' && !Number.isNaN(Date.parse(value))) return formatZurich(value);
   if (typeof value === 'string' && names?.[value]) return names[value];
   if (Array.isArray(value)) return value.join(', ');
   return String(value);
@@ -368,6 +374,8 @@ export function buildChangeSet(args: BuildChangeSetInput): ChangeSetDraft {
       value = [...old, ...missing];
     } else if (mode === 'set_if_empty') {
       if (!isEmptyValue(oldValue)) return;
+    } else if (mode === 'set_if_later') {
+      if (!isLaterContact(newValue, oldValue)) return;
     }
     if (valuesEqual(oldValue, value)) {
       // No change – drop an earlier op on the same field if there was one.
@@ -419,6 +427,9 @@ export function buildChangeSet(args: BuildChangeSetInput): ChangeSetDraft {
     interest: input.interest ?? null,
     phoneNumber: callSession?.phoneDisplay ?? lead.primaryPhone?.display ?? null,
   };
+
+  // «Letzter Kontakt» = end of the call when someone was reached («Nicht erreicht» / «Falsche Nummer» never), V2.5.
+  if (callResultSetsLastContact(rule.anrufergebnis)) setField(LAST_CONTACT_FIELD, end.toISOString(), 'set_if_later');
 
   // 2. Call status + rating -----------------------------------------------------------------------------------------
   const followUpAt = input.followUpAt ? new Date(input.followUpAt) : null;
@@ -627,7 +638,8 @@ export function detectConflicts(
   const conflicts: Conflict[] = [];
   for (const op of changeSet.operations) {
     // «zu Mehrfachauswahl hinzufügen» merges with whatever is in the CRM at push time – never a conflict.
-    if (op.mode === 'add_to_multiselect') continue;
+    // «Letzter Kontakt» only moves forward: a later CRM value is kept by the adapter – never a conflict either.
+    if (op.mode === 'add_to_multiselect' || op.mode === 'set_if_later') continue;
     const key = snapshotKey(op.entity, op.entityId, op.field);
     if (!(key in crmNow)) continue;
     const now = crmNow[key];

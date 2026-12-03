@@ -7,11 +7,11 @@
 import {
   CONTACT_ROLE_LABELS,
   EXCLUSION_LABELS,
-  earliestNewAttempt,
   formatZurich,
   optionLabel,
   type Lead,
   type LeadSortKey,
+  type RealContactKind,
   type Paged,
   type SavedFilter,
 } from '@sales-portal/shared';
@@ -95,6 +95,17 @@ function CompanyContactsChip({ lead }: { lead: Lead }) {
       {cc.isBest && <Star className="size-3 fill-current" aria-label="bester Kontakt" />}
     </span>
   );
+}
+
+const CONTACT_KIND_LABEL: Record<RealContactKind, string> = { call: 'Anruf', email: 'Mail', appointment: 'Termin', note: 'Notiz' };
+
+function lastContactTitle(l: Lead): string {
+  const parts = [formatZurich(l.kls_letzter_kontakt!)];
+  const c = l.lastRealContact;
+  if (c && Math.abs(Date.parse(c.at) - Date.parse(l.kls_letzter_kontakt!)) < 5 * 60_000) {
+    parts.push(CONTACT_KIND_LABEL[c.kind] + (c.byName ? ` von ${c.byName}` : ''));
+  }
+  return parts.join(' · ');
 }
 
 function relDays(iso: string, now: Date): string {
@@ -204,8 +215,8 @@ const COLUMNS: ColumnDef[] = [
   {
     key: 'callstatus',
     label: 'Anrufstatus',
-    render: (l, now) => {
-      const pause = l.lastRealContact ? earliestNewAttempt(l.lastRealContact.resultCode, l.lastRealContact.at) : null;
+    render: (l) => {
+      const pause = l.contactPauseUntil ?? null;
       return (
         <div className="flex flex-wrap gap-1">
           {l.kls_callstatus ? <Badge>{optionLabel('kls_callstatus', l.kls_callstatus)}</Badge> : <span className="text-xs text-fg-subtle">noch nie angerufen</span>}
@@ -215,7 +226,11 @@ const COLUMNS: ColumnDef[] = [
               von Divendo
             </Badge>
           )}
-          {pause && Date.parse(pause) > now.getTime() && <Badge tone="warning">Kontaktpause bis {formatZurich(pause, 'dd.MM.yy')}</Badge>}
+          {pause && (
+            <Badge tone="warning" title="Letzter Kontakt vor weniger als 3 Monaten und kein vereinbarter nächster Schritt">
+              Kontaktpause bis {formatZurich(pause, 'dd.MM.yy')}
+            </Badge>
+          )}
           {l.exclusions.length > 0 && (
             <Badge tone="danger" title={`Ausgeblendet: ${l.exclusions.map((e) => EXCLUSION_LABELS[e]).join(' · ')}`}>
               ausgeblendet
@@ -230,13 +245,17 @@ const COLUMNS: ColumnDef[] = [
     key: 'lastContact',
     label: 'Letzter Kontakt',
     sort: 'lastRealContact',
+    // Date from the CRM field «Letzter Kontakt» (V2.5); kind and person from the loaded activities as tooltip.
     render: (l, now) =>
-      l.lastRealContact ? (
-        <span className="whitespace-nowrap text-fg-muted" title={formatZurich(l.lastRealContact.at)}>
-          {relDays(l.lastRealContact.at, now)}
+      l.kls_letzter_kontakt ? (
+        <span className="whitespace-nowrap" title={lastContactTitle(l)}>
+          <span className="text-fg">{formatZurich(l.kls_letzter_kontakt, 'dd.MM.yy')}</span>{' '}
+          <span className="text-xs text-fg-subtle">{relDays(l.kls_letzter_kontakt, now)}</span>
         </span>
       ) : (
-        <span className="text-fg-subtle">nie</span>
+        <span className="text-fg-subtle" title="Seit Einführung des Felds kein echter Kontakt erfasst (ältere Kontakte werden nicht nachgetragen)">
+          –
+        </span>
       ),
   },
   {

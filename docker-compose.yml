@@ -1,6 +1,9 @@
 # Sales-Portal – app (API + Web), worker, Postgres 16.
 # Secrets live in ./secrets/*.txt (never commit them) and are mounted as Docker secrets (/run/secrets/<name>).
-# Non-secret settings come from .env (see .env.example).
+# The Entra certificate + private key stay outside the project: ENTRA_CLIENT_CERT_PATH / ENTRA_CLIENT_KEY_PATH.
+# Non-secret settings: docker compose --env-file .env.docker … (template .env.docker.example, guide docs/DOCKER.md).
+
+name: kls-sales-portal
 
 x-app-env: &app-env
   NODE_ENV: production
@@ -16,7 +19,9 @@ x-app-env: &app-env
   TOKEN_ENC_KEY_FILE: /run/secrets/token_enc_key
   ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:?ENTRA_TENANT_ID fehlt}
   ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID:?ENTRA_CLIENT_ID fehlt}
-  ENTRA_CLIENT_SECRET_FILE: /run/secrets/entra_client_secret
+  # Certificate of the app registration (SSO login, delegated CRM access and app-only background jobs).
+  ENTRA_CLIENT_CERT_FILE: /run/secrets/entra_client_cert
+  ENTRA_CLIENT_KEY_FILE: /run/secrets/entra_client_key
   BOOTSTRAP_ADMIN_EMAILS: ${BOOTSTRAP_ADMIN_EMAILS:-}
   INTEGRATIONS: ${INTEGRATIONS:-live}
   CRM_ADAPTER: ${CRM_ADAPTER:-}
@@ -28,16 +33,22 @@ x-app-env: &app-env
   ALLOW_MOCK_IN_PRODUCTION: ${ALLOW_MOCK_IN_PRODUCTION:-false}
   ENVIRONMENT_LABEL: ${ENVIRONMENT_LABEL:-Sandbox}
   DATAVERSE_URL: ${DATAVERSE_URL:-}
+  DATAVERSE_CAMPAIGN_SENDER_IDS: ${DATAVERSE_CAMPAIGN_SENDER_IDS:-}
+  GRAPH_ALLOWED_MAILBOXES: ${GRAPH_ALLOWED_MAILBOXES:-}
+  GRAPH_APP_MAIL_SENDER: ${GRAPH_APP_MAIL_SENDER:-}
   ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_api_key
   MAIL_TEST_RECIPIENT: ${MAIL_TEST_RECIPIENT:-}
   VERA_API_URL: ${VERA_API_URL:-}
+  VERA_API_KEY_FILE: /run/secrets/vera_api_key
   FEATURE_FLAGS: ${FEATURE_FLAGS:-}
 
 x-app-secrets: &app-secrets
   - session_secret
   - token_enc_key
-  - entra_client_secret
+  - entra_client_cert
+  - entra_client_key
   - anthropic_api_key
+  - vera_api_key
   - db_password
 
 services:
@@ -61,7 +72,7 @@ services:
 
   app:
     build: .
-    image: sales-portal:latest
+    image: kls-sales-portal:latest
     restart: unless-stopped
     depends_on:
       db:
@@ -82,7 +93,7 @@ services:
     networks: [internal]
 
   worker:
-    image: sales-portal:latest
+    image: kls-sales-portal:latest
     restart: unless-stopped
     depends_on:
       db:
@@ -119,10 +130,15 @@ secrets:
     file: ./secrets/session_secret.txt
   token_enc_key:
     file: ./secrets/token_enc_key.txt
-  entra_client_secret:
-    file: ./secrets/entra_client_secret.txt
+  entra_client_cert:
+    file: ${ENTRA_CLIENT_CERT_PATH:?ENTRA_CLIENT_CERT_PATH fehlt (Pfad zu cert.pem, ausserhalb des Projekts)}
+  entra_client_key:
+    file: ${ENTRA_CLIENT_KEY_PATH:?ENTRA_CLIENT_KEY_PATH fehlt (Pfad zu key.pem, ausserhalb des Projekts)}
+  # May stay empty while AI / transcripts run simulated (AI_ADAPTER / TRANSCRIPT_ADAPTER=mock).
   anthropic_api_key:
     file: ./secrets/anthropic_api_key.txt
+  vera_api_key:
+    file: ./secrets/vera_api_key.txt
   db_password:
     file: ./secrets/db_password.txt
 

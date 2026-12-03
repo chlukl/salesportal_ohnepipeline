@@ -4,7 +4,6 @@
  * reason for the call, the user's running call for this lead and the «3× nicht erreicht → Mail» hint.
  */
 import {
-  earliestNewAttempt,
   RESULT_GROUP_CODES,
   type CallSession,
   type CampaignMail,
@@ -82,7 +81,6 @@ export async function loadWorkspace(adapters: Adapters, leadId: string, opts?: {
   const attempts = timeline.filter(
     (t) => t.type === 'phonecall' && t.statecode !== 2 && t.resultCode === RESULT_GROUP_CODES.not_reached && Date.parse(t.at) >= windowStart,
   ).length;
-  const lastCall = timeline.find((t) => t.type === 'phonecall' && t.statecode !== 2 && t.resultCode != null);
 
   return {
     lead,
@@ -94,10 +92,8 @@ export async function loadWorkspace(adapters: Adapters, leadId: string, opts?: {
     useCases: suggestUseCases(lead, campaignMails),
     callReason: callReason(lead, now),
     notReached: { attempts, windowDays: threshold.withinDays, threshold: threshold.attempts, suggestMail: attempts >= threshold.attempts },
-    contactPauseUntil: (() => {
-      const until = earliestNewAttempt(lastCall?.resultCode ?? null, lastCall?.at ?? null);
-      return until && Date.parse(until) > now.getTime() ? until : null;
-    })(),
+    // Kontaktpause: «Letzter Kontakt» < 3 months and no agreed next step (V2.5, computed with the lead).
+    contactPauseUntil: lead.contactPauseUntil ?? null,
     activeCall,
     canCall,
   };

@@ -10,6 +10,7 @@ import {
   buildRevertDraft,
   detectConflicts,
   fieldsToReread,
+  isLaterContact,
   pendingPart,
   resolveConflicts,
   ResultInputError,
@@ -434,6 +435,8 @@ export function dropNoOps<T extends Pick<ChangeSet, 'operations'>>(cs: T, crmNow
       const want = Array.isArray(op.newValue) ? op.newValue : [op.newValue];
       return !want.every((v) => have.some((h) => valuesEqual(h, v)));
     }
+    // «Letzter Kontakt»: the CRM already has the same or a later contact → keep it (V2.5).
+    if (op.mode === 'set_if_later') return isLaterContact(op.newValue, now);
     return !valuesEqual(now, op.newValue);
   });
   return operations.length === cs.operations.length ? cs : { ...cs, operations };

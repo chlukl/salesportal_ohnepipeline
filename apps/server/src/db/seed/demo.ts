@@ -1044,6 +1044,30 @@ function generate(rnd: Prng, now: Date): Generated {
   }
 
   addPortalStates();
+
+  // V2.5: customer replies without «Bezug» – the «Letzter Kontakt» sync assigns them via the sender address.
+  // Own PRNG so the rest of the demo data stays exactly as before.
+  const replyRnd = new Prng(SEED + 25);
+  const withMail = out.leads.filter((l) => (l.statecode ?? 0) === 0 && l.emailaddress1);
+  for (let i = 0; i < 8 && withMail.length; i++) {
+    const l = withMail[replyRnd.int(0, withMail.length - 1)];
+    const at = new Date(nowMs - replyRnd.int(1, 20) * DAY - replyRnd.int(1, 8) * 3_600_000);
+    out.activities.push({
+      activityid: replyRnd.guid(),
+      activitytype: 'email',
+      regardingLeadId: null,
+      subject: `AW: Unterlagen ${l.companyname}`,
+      description: 'Danke für die Unterlagen. Wir schauen das intern an und melden uns im neuen Jahr.',
+      direction: 'incoming',
+      ownerid: MARKUS.crmUserId,
+      fromText: l.emailaddress1,
+      toText: MARKUS.email,
+      actualstart: at,
+      statecode: 1,
+      createdon: at,
+      modifiedon: at,
+    });
+  }
   return out;
 
   /**

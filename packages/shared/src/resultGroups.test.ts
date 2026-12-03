@@ -65,6 +65,7 @@ function lead(p: Partial<Lead> = {}): Lead {
     address1_stateorprovince: 'BS',
     createdon: '2026-10-01T08:00:00Z',
     modifiedon: '2026-11-01T08:00:00Z',
+    kls_letzter_kontakt: null,
     parentaccountid: null,
     grade: 'A',
     employeeBand: '50-249',
@@ -183,6 +184,22 @@ describe('always rules (every group)', () => {
     expect(field(cs, 'ownerid')).toBeUndefined();
     expect(cs.tasks).toEqual([]);
     expect(cs.activities).toHaveLength(1);
+  });
+});
+
+describe('«Letzter Kontakt» with the push (V2.5)', () => {
+  const field = (cs: ReturnType<typeof build>) => cs.operations.find((o) => o.field === 'kls_letzter_kontakt');
+  it('reached: end of the call, visible in the preview', () => {
+    const op = field(build('callback', { followUpAt: '2026-11-18T09:00:00Z' }));
+    expect(op).toMatchObject({ newValue: '2026-11-17T08:56:30.000Z', mode: 'set_if_later', label: 'Letzter Kontakt', oldDisplay: null });
+    expect(op?.newDisplay).toBe('17.11.2026 09:56');
+  });
+  it('«Nicht erreicht» and «Falsche Nummer» never change it', () => {
+    expect(field(build('not_reached', {}, { callSession: { ...call, connectedAt: null } }))).toBeUndefined();
+    expect(field(build('wrong_number', { correctedPhone: '061 999 99 99' }))).toBeUndefined();
+  });
+  it('a later value in the lead stays', () => {
+    expect(field(build('callback', { followUpAt: '2026-11-18T09:00:00Z' }, { lead: lead({ kls_letzter_kontakt: '2026-11-17T09:30:00Z' }) }))).toBeUndefined();
   });
 });
 
@@ -526,7 +543,7 @@ describe('revert and retry', () => {
     const crmNow = { [snapshotKey('lead', 'lead-1', 'kls_competitor')]: false, [snapshotKey('lead', 'lead-1', 'ownerid')]: MARKUS };
     const plan = buildRevertDraft(pushed, crmNow);
     expect(plan.skipped.map((s) => s.field)).toEqual(['kls_competitor']);
-    expect(plan.draft.operations.map((o) => o.field)).toEqual(['ownerid']);
+    expect(plan.draft.operations.map((o) => o.field)).toEqual(['kls_letzter_kontakt', 'ownerid']);
     expect(plan.draft.stateChanges[0]).toMatchObject({ statecode: 0, statuscode: STATUS.NEW });
     expect(plan.draft.notes[0].text).toMatch(/^Sales-Portal: Änderungen zurückgesetzt/);
   });

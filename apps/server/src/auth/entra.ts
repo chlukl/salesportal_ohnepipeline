@@ -16,6 +16,7 @@ import { audit } from '../lib/audit';
 import { safeErrorMessage } from '../lib/logger';
 import { decryptJson, deriveKey, encryptJson } from './crypto';
 import { createSession, destroySessionByRawId, SESSION_COOKIE, setSessionCookie } from './session';
+import { buildClientAssertion } from '../integrations/live/tokens';
 import { encryptTokens, type StoredTokens } from './tokens';
 
 export const OIDC_FLOW_COOKIE = 'sp_oidc';
@@ -31,6 +32,24 @@ interface FlowState {
 
 let oidcConfigPromise: Promise<oidc.Configuration> | null = null;
 
+/**
+ * Client authentication for the code exchange: certificate (signed client assertion, RS256 + x5t, same as the live
+ * adapters – INTENT V2.3 «Zertifikat statt Client-Secret, auch für die SSO-Anmeldung») or, as fallback, the secret.
+ */
+export function entraClientAuth(entra: NonNullable<AppConfig['auth']['entra']>, now: () => number = Date.now): oidc.ClientAuth {
+  const cert = entra.clientCertificate;
+  if (cert) {
+    return (as, _client, body) => {
+      if (!as.token_endpoint) throw new Error('token endpoint missing');
+      body.set('client_id', entra.clientId);
+      body.set('client_assertion_type', 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer');
+      body.set('client_assertion', buildClientAssertion(cert, entra.clientId, as.token_endpoint, now()));
+    };
+  }
+  if (!entra.clientSecret) throw new Error('Entra: no client credential configured');
+  return oidc.ClientSecretPost(entra.clientSecret);
+}
+
 /** Cached OIDC discovery for the tenant (v2.0 endpoint). */
 export function getOidcConfiguration(config: AppConfig): Promise<oidc.Configuration> {
   const entra = config.auth.entra;
@@ -38,7 +57,7 @@ export function getOidcConfiguration(config: AppConfig): Promise<oidc.Configurat
   if (!oidcConfigPromise) {
     const issuer = new URL(`https://login.microsoftonline.com/${encodeURIComponent(entra.tenantId)}/v2.0`);
     oidcConfigPromise = oidc
-      .discovery(issuer, entra.clientId, undefined, oidc.ClientSecretPost(entra.clientSecret))
+      .discovery(issuer, entra.clientId, undefined, entraClientAuth(entra))
       .catch((err: unknown) => {
         oidcConfigPromise = null; // retry on next login
         throw err;
@@ -67,7 +86,15 @@ function flowCookieOptions(config: AppConfig) {
 export async function startLogin(request: FastifyRequest, reply: FastifyReply, config: AppConfig): Promise<void> {
   const entra = config.auth.entra;
   if (!entra) throw new Error('Entra is not configured');
-  const oidcConfig = await getOidcConfiguration(config);
+  let oidcConfig: oidc.Configuration;
+  try {
+    oidcConfig = await getOidcConfiguration(config);
+  } catch (err) {
+    // Microsoft not reachable or tenant/app misconfigured: back to the login page instead of a bare 500.
+    request.log.error({ err: err instanceof Error ? { name: err.name, message: safeErrorMessage(err) } : undefined }, 'entra discovery failed');
+    reply.redirect('/login?fehler=microsoft', 302);
+    return;
+  }
   const verifier = oidc.randomPKCECodeVerifier();
   const challenge = await oidc.calculatePKCECodeChallenge(verifier);
   const state = oidc.randomState();

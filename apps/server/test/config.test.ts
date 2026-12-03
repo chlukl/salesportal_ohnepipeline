@@ -67,6 +67,15 @@ describe('config – production safety', () => {
     expect(problemsOf({ ...prodBase, TOKEN_ENC_KEY: 'too-short' }).join()).toMatch(/TOKEN_ENC_KEY/);
   });
 
+  it('allows http PUBLIC_URL in production only on localhost (local Docker test)', () => {
+    const config = loadConfig({ ...prodBase, PUBLIC_URL: 'http://localhost:3000' });
+    expect(config.auth.entra?.redirectUri).toBe('http://localhost:3000/api/auth/callback');
+    expect(config.allowedOrigins).toEqual(['http://localhost:3000']);
+    expect(problemsOf({ ...prodBase, PUBLIC_URL: 'http://127.0.0.1:3000' })).toEqual([]);
+    expect(problemsOf({ ...prodBase, PUBLIC_URL: 'http://10.0.0.5:3000' }).join()).toMatch(/https/);
+    expect(problemsOf({ ...prodBase, PUBLIC_URL: 'http://localhost.example.com' }).join()).toMatch(/https/);
+  });
+
   it('reads secrets from *_FILE (Docker secrets)', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'sp-config-'));
     const file = path.join(dir, 'session_secret');

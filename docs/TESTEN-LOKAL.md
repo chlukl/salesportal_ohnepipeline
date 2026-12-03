@@ -1,13 +1,15 @@
 # Lokal testen
 
-Zwei Stufen, beide ohne Docker:
+Drei Stufen ohne Docker, dazu Docker als Generalprobe:
 
 | Stufe | Was | Braucht |
 |---|---|---|
 | **1 · Demo** | ganzes Portal mit ~400 erfundenen Leads, alles simuliert | nichts |
 | **2 · Live-CRM** | echte Leads aus Dataverse, alles andere simuliert | Entra-App «Sales-Portal Dev» + Zertifikat (liegt bereit) |
+| **3 · Microsoft-Anmeldung** | wie Stufe 2, aber jede Person meldet sich mit ihrem Microsoft-Konto an (SSO) | zusätzlich Redirect-URI + delegierte Berechtigungen in Entra |
+| **Docker** | wie Stufe 3, aber so, wie es auf dem Server läuft (Postgres, eigener Worker, Produktionsmodus) | Docker Desktop, Redirect-URI für Port 3000, siehe [DOCKER.md](DOCKER.md) |
 
-Nur eine Stufe gleichzeitig starten (beide belegen die Ports 5173 und 3000).
+Nur eine Stufe gleichzeitig starten (alle belegen Port 3000).
 
 ---
 
@@ -26,7 +28,26 @@ Demo-Daten zurücksetzen: Server stoppen, Ordner `apps/server/data/pglite` lösc
 
 Punkte mit **(neu V2.3)** prüfen gezielt die Änderungen der letzten Version.
 
-#### Neu in V2.4 (zuerst testen)
+#### Neu in V2.5: Feld «Letzter Kontakt» (zuerst testen)
+
+Vorher Demo-Daten zurücksetzen (siehe oben). Das Feld wird nicht rückwirkend gesetzt: In frischen Demo-Daten ist es überall leer und füllt sich erst mit neuen Kontakten.
+
+- [ ] Anrufliste → Spalte «Letzter Kontakt» zeigt bei allen Leads «–» (Tooltip: seit Einführung kein Kontakt erfasst)
+- [ ] Lead mit Ergebnis anrufen (z. B. «Mail mit Infos gewünscht») → in der Vorschau alt → neu steht «Letzter Kontakt → <jetzt>» → Freigeben → in der Anrufliste Datum und «heute», im Arbeitsplatz «Vorgeschichte»: «Letzter Kontakt <heute> (…): …»
+- [ ] Lead «Nicht erreicht» → «Letzter Kontakt» bleibt unverändert
+- [ ] Use-Case-Mail oder 3 Vorschläge senden → Feld = Sendezeit
+- [ ] Arbeitsplatz eines Leads mit leerem Feld, aber älteren Anrufen → «Vorgeschichte» zeigt weiterhin den letzten Kontakt aus den Aktivitäten; «Kontaktpause bis …» wie bisher
+- [ ] Weitere Filter › «Letzter Kontakt: in den letzten 30 Tagen» → nur die eben angerufenen Leads; «leer» → alle übrigen; Filter speichern und wieder anwenden
+- [ ] Als Lukas: Admin › «Letzter Kontakt» → «Nächtlicher Abgleich: aktiv seit …» (Startpunkt, spätestens 15 Minuten nach dem Start des Portals), Lauf «Startpunkt (nichts nachgetragen)»
+- [ ] «Abgleich jetzt» → neuer Lauf «Abgleich seit …», zählt nur Aktivitäten seit dem letzten Lauf; jeder geschriebene Wert steht im Protokoll
+
+Sandbox (Live-CRM, nach dem Einrichten weiter unten). Abnahme:
+- [ ] Anruf «Nicht erreicht» → Feld unverändert · Anruf «Verbunden» mit Ergebnis → Feld = Anrufzeit, sichtbar in der CRM-Ansicht «Anrufliste nach Lead-Score»
+- [ ] Kunde antwortet per Mail ohne Bezug → nach dem nächtlichen Abgleich (oder «Abgleich jetzt») gesetzt · Lemlist-Kampagnen-Mail → unverändert
+- [ ] Älteren Kontakt nachträglich erfassen (Notiz, deren «Erstellt am» älter ist) → Feld bleibt auf dem jüngeren Wert
+- [ ] Filter «älter als 90 Tage» im Portal und Spaltenfilter «Älter als 90 Tage» in der CRM-Ansicht liefern dieselben Leads (sinnvoll erst, wenn das Feld seit über 90 Tagen gefüllt wird)
+
+#### Neu in V2.4
 
 Vorher Demo-Daten zurücksetzen (siehe oben): Nur neue Demo-Daten enthalten Divendo-Anrufe und Notizen wie «zuständig ist …».
 
@@ -120,7 +141,6 @@ Vorher Demo-Daten zurücksetzen (siehe oben): Nur neue Demo-Daten enthalten Dive
 
 #### Bekannte Abweichungen von INTENT V2.3
 - **Design pro Person:** INTENT will die Wahl pro Person; heute wird sie pro **Browser** gespeichert. Alle Dev-Benutzer im selben Browser teilen sich das Design.
-- **Microsoft-Anmeldung mit Zertifikat:** INTENT Abschnitt 8 sieht das vor; die Anmeldung kann heute nur Client-Secret (Hintergrundjobs und CRM-Zugriff können Zertifikat).
 
 #### Nicht testbar / noch nicht umgesetzt
 - Automatische Rückruf-Erkennung aus Teams-Anrufprotokollen (Flag `callbackDetection`): nicht umgesetzt, verpasste Rückrufe sind Demo-Daten
@@ -152,7 +172,7 @@ Das Portal liest und schreibt dann echte CRM-Daten. Kalender, Mail, Telefonie, T
 
 1. **App-Registrierung anlegen**: Entra Admin Center → *Identität → Anwendungen → App-Registrierungen → Neue
    Registrierung*. Name `Sales-Portal Dev`, «Nur Konten in diesem Organisationsverzeichnis». Redirect-URI leer lassen
-   (braucht es erst für die echte Microsoft-Anmeldung).
+   (braucht es erst für die Microsoft-Anmeldung, Stufe 3).
 2. **Zertifikat hochladen**: in der App → *Zertifikate & Geheimnisse → Zertifikate → Zertifikat hochladen* →
    `sales-portal-dev-lokal.cer`. Fingerabdruck mit dem obigen vergleichen.
 3. **API-Berechtigungen**: für Stufe 2 **keine** nötig. Dataverse erlaubt den App-Zugang über den
@@ -183,8 +203,8 @@ nennt genau, was fehlt.
 ### Gut zu wissen
 
 - **Wer handelt?** Mit dem Dev-Login laufen alle Aktionen als **Portal-App**, nicht als Person. Im CRM-Verlauf steht
-  dann die App als Autor. Die echte Anmeldung pro Person (Microsoft-Login) ist Stufe 3 und braucht zusätzlich ein
-  **Client-Secret**: Die Anmeldung im Portal unterstützt heute nur Secret, kein Zertifikat.
+  dann die App als Autor. Die echte Anmeldung pro Person (Microsoft-Login) ist Stufe 3, siehe unten. Sie nutzt
+  dasselbe Zertifikat, ein Client-Secret ist nicht nötig.
 - **Dev-Benutzer ≠ CRM-Benutzer.** Lukas/Markus/Manuel/Nico sind Demo-Benutzer. Ansichten, die nach «meinen» Leads oder
   Besitzern filtern, können deshalb leer sein. Das ist kein Fehler des CRM-Zugangs.
 - **Kein Risiko für Kunden:** Mail und Kalender sind simuliert, und `ENVIRONMENT_LABEL=Sandbox` sorgt dafür, dass Mails
@@ -192,6 +212,31 @@ nennt genau, was fehlt.
 - Die Live-Daten liegen in einer eigenen lokalen Datenbank (`apps/server/data/pglite-live`), getrennt vom Demo-Modus.
 - Zugang sperren: in Entra das Zertifikat löschen (oder den Anwendungsbenutzer in Dataverse deaktivieren). Ein bereits
   ausgestelltes Token gilt noch bis zu einer Stunde; danach kommt das Portal nicht mehr ins CRM.
+
+### Stufe 3: Microsoft-Anmeldung (SSO)
+
+Gleiche App-Registrierung und gleiches Zertifikat wie Stufe 2. Ein Client-Secret ist nicht nötig. In Entra zusätzlich:
+
+1. **Redirect-URI**: in der App → *Authentifizierung → Plattform hinzufügen → **Web*** →
+   `http://localhost:5173/api/auth/callback`. Später für den Server zusätzlich `https://<portal-adresse>/api/auth/callback`.
+   «Abmelde-URL» optional `http://localhost:5173/login`. Keine Häkchen bei «Zugriffstoken» / «ID-Token» (implizit):
+   Das Portal nutzt den Code-Flow mit PKCE.
+2. **API-Berechtigungen (delegiert)** → *Berechtigung hinzufügen*:
+   - Microsoft Graph: `openid`, `profile`, `email`, `offline_access`, `User.Read`
+   - Dynamics CRM: `user_impersonation` (damit Änderungen im CRM unter dem Namen der Person laufen)
+   - erst wenn Kalender und Mail live gehen: Graph `Calendars.ReadWrite.Shared`, `Mail.Send`
+   - danach **Administratorzustimmung erteilen**
+3. Optional: *Unternehmensanwendungen → Sales-Portal Dev → Eigenschaften → «Zuweisung erforderlich» = Ja* und nur
+   Lukas, Markus, Manuel und Nico zuweisen. Dann kommt niemand sonst bis zum Login.
+4. In `.env.live` ergänzen:
+   - `AUTH_MODE=entra` (statt `dev`)
+   - `TOKEN_ENC_KEY=` 32 zufällige Bytes als Base64 (verschlüsselt die Anmelde-Tokens in der lokalen Datenbank), z. B.
+     `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
+   - `BOOTSTRAP_ADMIN_EMAILS=<dein Anmeldename>`: wird beim ersten Login automatisch Admin; die anderen Rollen
+     vergibst du danach im Portal unter Admin › Rollen
+
+Start wie Stufe 2. Die Login-Seite zeigt dann «Mit Microsoft anmelden». Jede Person braucht einen Dataverse-Benutzer mit
+passender Sicherheitsrolle. Was jemand im Portal ändert, steht im CRM unter dem eigenen Namen.
 
 ### Vor dem ersten Live-Test prüfen (Annahmen im Code)
 
@@ -202,8 +247,10 @@ an `phonecall`, Tabelle `kls_buchung` und ihre Optionswerte, Kampagnen-Kennzeich
 
 ## Docker
 
-Das Image baut auf diesem PC fehlerfrei (`docker build` geprüft). Für den Funktionstest bringt Docker aber nichts:
-Der Container läuft wie auf dem Server (`NODE_ENV=production`) und verlangt deshalb Microsoft-Anmeldung mit
-Client-Secret, `https://` (TLS-Proxy davor) und Postgres. Der Dev-Login ist dort absichtlich gesperrt.
+Anleitung: [DOCKER.md](DOCKER.md). Docker läuft wie auf dem Server (`NODE_ENV=production`, Postgres, Worker als
+eigener Container, nur «Mit Microsoft anmelden»). Lokal auf `http://localhost:3000`, mit demselben Zertifikat wie
+Stufe 2 und 3, ohne Client-Secret.
 
-Sinnvoll als **Generalprobe vor dem Server-Deployment**, wenn Stufe 2 läuft und ein Client-Secret für die Dev-App existiert.
+Geprüft am 03.12.2026 mit Platzhalter-Werten für Tenant und Dataverse: Image baut, App, Worker und Postgres
+starten «healthy», Migrationen laufen, Startpunkt «Letzter Kontakt» wird gesetzt, Login-Seite zeigt «Mit Microsoft
+anmelden». Die echte Anmeldung und der CRM-Zugriff brauchen noch die Werte aus Entra.
