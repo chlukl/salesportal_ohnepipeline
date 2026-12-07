@@ -3,6 +3,8 @@ import {
   CANTONS,
   CONTACT_ROLE_LABELS,
   EMPLOYEE_BANDS,
+  LAST_CONTACT_FILTER_LABELS,
+  LAST_CONTACT_FILTERS,
   OPTION_SETS,
   ORG_TYPE_LABELS,
   type ContactRole,
@@ -61,6 +63,7 @@ const DRAWER_KEYS: (keyof ListFilter)[] = [
   'ratingCategories',
   'statusCodes',
   'noContactSinceDays',
+  'lastContact',
   'subjects',
   'leadSources',
   'leadSupport',
@@ -236,14 +239,15 @@ function MoreFilters({
           <MultiSelect label="Stand (Neu, Kontaktiert …)" options={opt('statuscode', (c) => STATUS_REASONS.includes(c))} value={value.statusCodes ?? []} onChange={(v) => set('statusCodes', v)} />
           <Select
             aria-label="Letzter Kontakt"
+            title="Feld «Letzter Kontakt» im CRM – gleiche Bedeutung wie der Spaltenfilter in der CRM-Ansicht"
             className="w-60"
-            value={value.noContactSinceDays != null ? String(value.noContactSinceDays) : ''}
-            onChange={(e) => set('noContactSinceDays', num(e.target.value))}
+            value={value.lastContact ?? ''}
+            onChange={(e) =>
+              onChange({ ...value, lastContact: (e.target.value || undefined) as ListFilter['lastContact'], noContactSinceDays: undefined })
+            }
             options={[
               { value: '', label: 'Letzter Kontakt: egal' },
-              { value: '30', label: 'seit über 30 Tagen kein Kontakt' },
-              { value: '90', label: 'seit über 3 Monaten kein Kontakt' },
-              { value: '180', label: 'seit über 6 Monaten kein Kontakt' },
+              ...LAST_CONTACT_FILTERS.map((f) => ({ value: f, label: `Letzter Kontakt: ${LAST_CONTACT_FILTER_LABELS[f]}` })),
             ]}
           />
         </Section>

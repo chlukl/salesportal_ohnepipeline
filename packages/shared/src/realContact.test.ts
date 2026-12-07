@@ -44,10 +44,24 @@ describe('isRealContactActivity', () => {
     expect(isRealContactActivity(act({ type: 'note', text: 'Sales-Portal: Nicht qualifiziert – zu klein' }), now)).toBe(false);
     expect(isRealContactActivity(act({ type: 'note', text: '  ' }), now)).toBe(false);
   });
-  it('mails: sent personal mail yes, campaign mail / incoming no', () => {
+  it('mails: sent personal mail and reply of the lead yes, campaign mail no', () => {
     expect(isRealContactActivity(act({ type: 'email', direction: 'outgoing' }), now)).toBe(true);
     expect(isRealContactActivity(act({ type: 'email', direction: 'outgoing', isCampaign: true }), now)).toBe(false);
-    expect(isRealContactActivity(act({ type: 'email', direction: 'incoming' }), now)).toBe(false);
+    expect(isRealContactActivity(act({ type: 'email', direction: 'incoming' }), now)).toBe(true);
+    const lead = { leadEmail: 'Anna@Muster.example' };
+    expect(isRealContactActivity(act({ type: 'email', direction: 'incoming', senderEmail: 'Anna Muster <anna@muster.example>' }), now, lead)).toBe(true);
+    expect(isRealContactActivity(act({ type: 'email', direction: 'incoming', senderEmail: 'mailer-daemon@outlook.com' }), now, lead)).toBe(false);
+    expect(isRealContactActivity(act({ type: 'email', direction: 'incoming', isCampaign: true }), now)).toBe(false);
+  });
+  it('pipeline notes do not count', () => {
+    expect(isRealContactActivity(act({ type: 'note', text: 'Lead-Bereinigung: Branche ergänzt' }), now)).toBe(false);
+    expect(isRealContactActivity(act({ type: 'note', subject: 'Kontakt-Research', text: 'IT-Leiter gefunden' }), now)).toBe(false);
+    expect(isRealContactActivity(act({ type: 'note', text: 'Anrufstatus nachgetragen (Pipeline)' }), now)).toBe(false);
+    expect(isRealContactActivity(act({ type: 'note', text: 'Rückmeldung GL: im Frühling wieder' }), now)).toBe(true);
+  });
+  it('calls count at their end', () => {
+    const c = lastRealContact([act({ id: 'c', at: daysAgo(1), endedAt: null, durationSec: 600, resultCode: RESULT_GROUP_CODES.callback })], now);
+    expect(c?.at).toBe(new Date(Date.parse(daysAgo(1)) + 600_000).toISOString());
   });
   it('appointments: past yes, future and cancelled no', () => {
     expect(isRealContactActivity(act({ type: 'appointment', scheduledStart: daysAgo(2) }), now)).toBe(true);

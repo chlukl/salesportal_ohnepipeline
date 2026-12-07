@@ -8,7 +8,7 @@
  *
  * Drafts are stored as `analyses` rows (kind `use_case_mail`, owner = Markus) so their cost counts for the cap.
  */
-import { selectableMonths, USE_CASES, type Analysis, type ChangeSet, type UseCaseMailDraft } from '@sales-portal/shared';
+import { lastContactFieldOp, selectableMonths, snapshotKey, USE_CASES, type Analysis, type ChangeSet, type UseCaseMailDraft } from '@sales-portal/shared';
 import { and, desc, eq, isNotNull } from 'drizzle-orm';
 import type { RequestAuth } from '../../auth/rbac';
 import { analyses, callSessions, changeSets } from '../../db/schema';
@@ -168,6 +168,8 @@ export async function sendUseCaseMail(deps: AiDeps, auth: RequestAuth, analysisI
   );
 
   const now = deps.now();
+  // A sent personal mail is a real contact → «Letzter Kontakt» in the same push (only forward, V2.5).
+  const lastContactOp = lastContactFieldOp(lead, sent.sentAt);
   const [cs] = await deps.db
     .insert(changeSets)
     .values({
@@ -175,6 +177,8 @@ export async function sendUseCaseMail(deps: AiDeps, auth: RequestAuth, analysisI
       callSessionId: null,
       kind: 'mail',
       status: 'pending',
+      operations: lastContactOp ? [lastContactOp] : [],
+      baseSnapshot: lastContactOp ? { [snapshotKey('lead', lead.leadid, lastContactOp.field)]: lastContactOp.oldValue } : {},
       activities: [
         {
           id: 'mail-activity',

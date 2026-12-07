@@ -15,6 +15,7 @@
 import { formatInTimeZone, fromZonedTime } from 'date-fns-tz';
 import { CALL_STATUS, multiOptionLabels, optionLabel, STATE, STATUS, type OptionSetName } from './i18n';
 import type { ChangeSetDraft } from './resultGroups';
+import { lastContactFieldOp } from './lastContact';
 import type {
   ActivityOp,
   Actor,
@@ -728,6 +729,12 @@ export function buildSchedulingChangeSet(args: SchedulingChangeSetInput): Change
     });
   }
   if (args.email) {
+    // A sent personal mail is a real contact → «Letzter Kontakt» with the same push (only forward, V2.5).
+    const lc = lastContactFieldOp(lead, args.email.sentAt, nextId('field'));
+    if (lc && !operations.some((o) => o.field === lc.field)) {
+      operations.push(lc);
+      baseSnapshot[snapKey('lead', lead.leadid, lc.field)] = lc.oldValue;
+    }
     activities.push({
       id: nextId('activity'),
       action: 'create',

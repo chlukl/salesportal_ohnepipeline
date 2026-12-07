@@ -228,6 +228,8 @@ export interface LeadRecord {
   address1_stateorprovince: string | null;
   createdon: IsoDateTime;
   modifiedon: IsoDateTime;
+  /** «Letzter Kontakt»: newest real contact, set only by the portal (V2.5). null = never a real contact. */
+  kls_letzter_kontakt: IsoDateTime | null;
   /** Account the lead belongs to (if any). */
   parentaccountid: CrmId | null;
 }
@@ -248,7 +250,10 @@ export interface Lead extends LeadRecord {
   divendo: DivendoStatus;
   /** Other persons of the same company (leads, incl. «Zweitkontakt») and which one is the better contact. */
   companyContacts?: CompanyContactsSummary | null;
+  /** Newest real contact from the loaded activities (kind, person, result); the date shown comes from `kls_letzter_kontakt`. */
   lastRealContact: RealContact | null;
+  /** End of the contact pause (last contact < 3 months, no agreed next step), null = no pause. */
+  contactPauseUntil?: IsoDateTime | null;
   /** Parsed first lines of kls_ki_bewertung. */
   assessment: LeadAssessment | null;
   /** Reasons the lead is hidden from the call list ([] = visible). */
@@ -299,8 +304,10 @@ export interface LeadQuery {
   callStatuses?: number[];
   ratingCategories?: number[];
   statusCodes?: number[];
-  /** Only leads whose last real contact is older than N days (or never). */
+  /** Only leads whose last real contact is older than N days (or never). Older saved filters; new: `lastContact`. */
   noContactSinceDays?: number;
+  /** Filter «Letzter Kontakt» on `kls_letzter_kontakt` (same meaning as the CRM view column filter). */
+  lastContact?: 'never' | 'older_30' | 'older_90' | 'older_180' | 'within_30';
   subjects?: string[];
   leadSources?: number[];
   leadSupport?: number[];
@@ -426,6 +433,10 @@ export interface TimelineItem {
   scheduledEnd: IsoDateTime | null;
   /** 0 open, 1 completed, 2 cancelled. */
   statecode: number;
+  /** Phone call end (`actualend`). */
+  endedAt?: IsoDateTime | null;
+  /** Mail sender address. */
+  senderEmail?: string | null;
 }
 
 export interface PhoneCall {
@@ -654,7 +665,8 @@ export type ChangeSetKind =
 
 export type ChangeSetStatus = 'draft' | 'pending' | 'conflict' | 'pushed' | 'failed' | 'discarded';
 
-export type FieldOpMode = 'set' | 'add_to_multiselect' | 'set_if_empty';
+/** `set_if_later`: date written only when later than the CRM value at push time («Letzter Kontakt», never a conflict). */
+export type FieldOpMode = 'set' | 'add_to_multiselect' | 'set_if_empty' | 'set_if_later';
 
 export interface FieldOp {
   id: string;

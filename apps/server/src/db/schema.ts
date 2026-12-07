@@ -466,6 +466,43 @@ export const mockOutbox = pgTable('mock_outbox', {
   sentAt: ts('sent_at').notNull().defaultNow(),
 });
 
+/**
+ * «Letzter Kontakt» sync runs (V2.5, no backfill): `start` = start point (recorded once, nothing read), `nightly` =
+ * delta since the previous successful run.
+ */
+export const lastContactRuns = pgTable(
+  'last_contact_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    mode: text('mode').notNull().$type<'start' | 'nightly'>(),
+    status: text('status').notNull().$type<'running' | 'done' | 'failed'>().default('running'),
+    /** Delta start. */
+    since: ts('since'),
+    startedAt: ts('started_at').notNull().defaultNow(),
+    finishedAt: ts('finished_at'),
+    startedBy: uuid('started_by'),
+    stats: jsonb('stats').$type<Record<string, number>>(),
+    error: text('error'),
+  },
+  (t) => [index('last_contact_runs_started_idx').on(t.startedAt)],
+);
+
+/** Protocol of every value the sync wrote: lead, old, new, source activity, time (INTENT V2.5). */
+export const lastContactLog = pgTable(
+  'last_contact_log',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    runId: uuid('run_id'),
+    leadId: text('lead_id').notNull(),
+    oldValue: ts('old_value'),
+    newValue: ts('new_value').notNull(),
+    activityId: text('activity_id').notNull(),
+    activityKind: text('activity_kind').notNull().$type<'call' | 'note' | 'email' | 'appointment'>(),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => [index('last_contact_log_lead_idx').on(t.leadId), index('last_contact_log_run_idx').on(t.runId)],
+);
+
 // =====================================================================================================================
 // Mock CRM (Dataverse look-alike) – only used by integrations/crm/mock.ts
 // =====================================================================================================================
@@ -537,6 +574,8 @@ export const mockCrmLeads = pgTable(
     /** Mock helper: automated campaign membership (live: Lemlist / lead support). */
     campaignName: text('campaign_name'),
     campaignJoinedAt: ts('campaign_joined_at'),
+    /** «Letzter Kontakt» (FixCRMSolution, V2.5): set only by the portal. */
+    kls_letzter_kontakt: ts('kls_letzter_kontakt'),
     createdon: ts('createdon').notNull().defaultNow(),
     modifiedon: ts('modifiedon').notNull().defaultNow(),
   },

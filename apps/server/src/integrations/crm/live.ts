@@ -22,7 +22,14 @@ import {
   employeeBand,
   gradeFromScore,
   GRADE_SCORE_RANGES,
+  contactPauseUntil,
+  isLaterContact,
   isRealContactActivity,
+  lastContactFilterDays,
+  normalizeEmail,
+  type LastContactFilter,
+  type LeadContactState,
+  type SyncActivity,
   lastRealContact,
   LEAD_SUPPORT,
   nationalDigits,
@@ -99,7 +106,7 @@ import {
   TASK_SELECT,
   type DvEntity,
 } from '../live/dataverseMapping';
-import { operationErrorText } from '../live/errors';
+import { ConcurrencyConflictError, operationErrorText } from '../live/errors';
 import { assertGuid, chunk, entityPath, f, isGuid, mapLimit } from '../live/odata';
 import { getLiveRuntime, type LiveRuntime } from '../live/runtime';
 import type { AdapterDeps } from '../types';
@@ -208,6 +215,11 @@ export function buildLeadFilter(q: LeadQuery): string {
   if (q.subjects?.length) parts.push(f.anyOf('subject', q.subjects));
   if (q.plzPrefixes?.length) parts.push(f.or(...q.plzPrefixes.map((p) => f.startswith('address1_postalcode', p))));
   if (q.decisionMaker === true) parts.push(f.eq('decisionmaker', true));
+  // «Letzter Kontakt» with the same query functions as the column filter of the CRM view (V2.5).
+  if (q.lastContact) parts.push(lastContactFilter(q.lastContact));
+  if (q.noContactSinceDays != null && Number.isInteger(q.noContactSinceDays)) {
+    parts.push(f.or(f.eq('kls_letzter_kontakt', null), crmQueryFunction('OlderThanXDays', 'kls_letzter_kontakt', q.noContactSinceDays)));
+  }
   if (q.requirePhone) parts.push(f.or(f.ne('telephone1', null), f.ne('mobilephone', null)));
   const search = q.search?.trim();
   // Searches with digits may hit phone numbers in any format → filtered in memory only.
@@ -219,6 +231,20 @@ export function buildLeadFilter(q: LeadQuery): string {
     );
   }
   return f.and(...parts);
+}
+
+/** Dataverse query function, e.g. `Microsoft.Dynamics.CRM.OlderThanXDays(PropertyName='x',PropertyValue=90)`. */
+function crmQueryFunction(name: 'OlderThanXDays' | 'LastXDays', field: string, days: number): string {
+  if (!/^[a-z_][a-z0-9_]*$/.test(field) || !Number.isInteger(days) || days < 0) throw new Error('invalid query function');
+  return `Microsoft.Dynamics.CRM.${name}(PropertyName='${field}',PropertyValue=${days})`;
+}
+
+export function lastContactFilter(filter: LastContactFilter): string {
+  if (filter === 'never') return f.eq('kls_letzter_kontakt', null);
+  if (filter === 'within_30') return crmQueryFunction('LastXDays', 'kls_letzter_kontakt', 30);
+  const days = lastContactFilterDays(filter);
+  if (days == null) throw badRequest('Unbekannter Filter «Letzter Kontakt»');
+  return crmQueryFunction('OlderThanXDays', 'kls_letzter_kontakt', days);
 }
 
 export class LiveCrmAdapter implements CrmAdapter {
@@ -396,6 +422,10 @@ export class LiveCrmAdapter implements CrmAdapter {
     const phones = normalizeRecordPhones({ telephone1: record.telephone1, mobilephone: record.mobilephone });
     const nextDue = [...(dues.get(record.leadid) ?? [])].sort((a, b) => a - b)[0];
     const isCustomer = !!record.parentaccountid && customers.has(record.parentaccountid);
+    const nextDueAt = nextDue != null ? new Date(nextDue).toISOString() : null;
+    // Replies count only from the lead's own address → flag with the lead's email (one definition, V2.5).
+    for (const a of acts) a.isRealContact = isRealContactActivity(a, now, { leadEmail: record.emailaddress1 });
+    const lastContact = lastRealContact(acts, now, { leadEmail: record.emailaddress1 });
     return {
       ...record,
       grade: gradeFromScore(record.kls_leadscore),
@@ -407,10 +437,14 @@ export class LiveCrmAdapter implements CrmAdapter {
       domain,
       campaign,
       divendo,
-      lastRealContact: lastRealContact(acts, now),
+      lastRealContact: lastContact,
+      contactPauseUntil: contactPauseUntil(
+        { lastContactAt: record.kls_letzter_kontakt ?? lastContact?.at ?? null, lastResultCode: lastContact?.resultCode ?? null, nextDueAt, kls_callstatus: record.kls_callstatus },
+        now,
+      ),
       assessment: parseAssessment(record.kls_ki_bewertung),
       exclusions: callListExclusions(record, campaign, record.parentaccountid ? { isCustomer } : null, divendo),
-      nextDueAt: nextDue != null ? new Date(nextDue).toISOString() : null,
+      nextDueAt,
       // Same rule as the mock: «Nicht erreicht» → not again in the same half-day (INTENT 6.1).
       nextAttemptAt: nextAttemptFor(record.kls_callstatus, retryCalls ?? acts),
     };
@@ -445,10 +479,10 @@ export class LiveCrmAdapter implements CrmAdapter {
     );
     if (rows.length >= MAX_CANDIDATE_LEADS) this.deps.log.warn({ max: MAX_CANDIDATE_LEADS }, 'listLeads: candidate limit reached, narrow the filter');
     const records = rows.map(mapLeadRecord);
-    const needAll = query.sort === 'lastRealContact' || query.noContactSinceDays != null;
     // Campaign and Divendo leads need their activities for the lock; Zweitkontakt groups use what is loaded.
+    // «Letzter Kontakt» (sort and filter) reads the lead field – no activities needed (V2.5).
     const needIds = records
-      .filter((r) => needAll || r.kls_lead_support === LEAD_SUPPORT.CAMPAIGN || r.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL)
+      .filter((r) => r.kls_lead_support === LEAD_SUPPORT.CAMPAIGN || r.kls_lead_support === LEAD_SUPPORT.DIVENDO_COLDCALL)
       .map((r) => r.leadid);
     const loaded = new Set(needIds);
     // «Nicht erreicht» leads without loaded activities: their recent calls decide whether a retry is due yet.
@@ -468,7 +502,9 @@ export class LiveCrmAdapter implements CrmAdapter {
       ),
       acts,
     );
-    const filtered = leads.filter((l) => matchesQuery(l, query, now));
+    // The CRM already applied the «Letzter Kontakt» filters (its own day logic) – do not filter them again here.
+    const postQuery: LeadQuery = { ...query, lastContact: undefined, noContactSinceDays: undefined };
+    const filtered = leads.filter((l) => matchesQuery(l, postQuery, now));
     sortLeads(filtered, query.sort ?? 'score', query.direction);
     const pageSize = Math.min(Math.max(query.pageSize ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
     const page = Math.max(query.page ?? 1, 1);
@@ -679,6 +715,18 @@ export class LiveCrmAdapter implements CrmAdapter {
           continue;
         }
         const snapKey = Object.keys(cs.baseSnapshot).find((k) => k.toLowerCase() === `${op.entity}:${entityId}:${op.field}`.toLowerCase());
+        // «Letzter Kontakt» only moves forward: a later CRM value is kept, never a conflict (V2.5).
+        if (op.mode === 'set_if_later') {
+          const before = working.has(op.field) ? working.get(op.field) : crmNow;
+          if (!isLaterContact(op.newValue, before)) {
+            ok(op);
+            continue;
+          }
+          Object.assign(payload, fieldPayload(op.field, op.newValue));
+          working.set(op.field, op.newValue);
+          writes.push({ op, oldValue: crmNow, newValue: op.newValue });
+          continue;
+        }
         if (snapKey && !sameValue(cs.baseSnapshot[snapKey], crmNow) && res !== 'overwrite') {
           fail(op, 'Konflikt: Wert wurde seit dem Entwurf im CRM geändert');
           continue;
@@ -1156,6 +1204,76 @@ export class LiveCrmAdapter implements CrmAdapter {
   // -------------------------------------------------------------------------------------------------------------------
 
   /** Create or update the booking row; returns its id (store in `bookings.crm_booking_id`). */
+  // -------------------------------------------------------------------------------------------------------------------
+  // «Letzter Kontakt» sync (V2.5)
+  // -------------------------------------------------------------------------------------------------------------------
+
+  async listContactSyncActivities(scope: { since: string }): Promise<SyncActivity[]> {
+    const out: SyncActivity[] = [];
+    const push = (leadId: string | null, item: TimelineItem) => out.push({ ...item, leadId });
+    const regardingLead = (r: DvRow) => (lookupType(r, 'regardingobjectid') === 'lead' ? lookupId(r, 'regardingobjectid') : null);
+    const MAX = 100_000;
+    const changed = f.gt('modifiedon', new Date(scope.since));
+    const [calls, mails, appts, notes] = await Promise.all([
+      this.dv.list('phonecalls', { select: PHONECALL_SELECT_LIGHT, filter: f.and(changed, f.ne('_regardingobjectid_value', null)) }, { maxRows: MAX }),
+      this.dv.list('emails', { select: EMAIL_SELECT_LIGHT, filter: changed }, { maxRows: MAX }),
+      this.dv.list('appointments', { select: APPOINTMENT_SELECT_LIGHT, filter: f.and(changed, f.ne('_regardingobjectid_value', null)) }, { maxRows: MAX }),
+      this.dv.list('annotations', { select: NOTE_SELECT, filter: f.and(changed, f.eq('objecttypecode', 'lead')) }, { maxRows: MAX }),
+    ]);
+    for (const r of calls) if (regardingLead(r)) push(regardingLead(r), mapPhonecallItem(r));
+    for (const r of mails) {
+      const item = mapEmailItem(r, this.campaignSenders);
+      const lead = regardingLead(r);
+      // Mails regarding another record type are skipped; mails without «Bezug» only as incoming replies.
+      if (lead) push(lead, item);
+      else if (!lookupId(r, 'regardingobjectid') && item.direction === 'incoming') push(null, item);
+    }
+    for (const r of appts) if (regardingLead(r)) push(regardingLead(r), mapAppointmentItem(r));
+    for (const r of notes) push(lookupId(r, 'objectid'), mapNoteItem(r));
+    return out;
+  }
+
+  async listLeadContactStates(scope: { leadIds?: string[]; emails?: string[] }): Promise<LeadContactState[]> {
+    const select = ['leadid', 'companyname', 'fullname', 'emailaddress1', 'statecode', 'kls_letzter_kontakt'];
+    const toState = (r: DvRow): LeadContactState => ({
+      leadid: String(r.leadid).toLowerCase(),
+      companyname: str(r.companyname),
+      fullname: str(r.fullname),
+      emailaddress1: str(r.emailaddress1),
+      statecode: num(r.statecode) ?? 0,
+      kls_letzter_kontakt: str(r.kls_letzter_kontakt) ? new Date(r.kls_letzter_kontakt as string).toISOString() : null,
+    });
+    const byId = new Map<string, LeadContactState>();
+    const ids = [...new Set((scope.leadIds ?? []).filter(isGuid).map((id) => id.toLowerCase()))];
+    await mapLimit(chunk(ids, IN_CHUNK), CONCURRENCY, async (part) => {
+      for (const r of await this.dv.list('leads', { select, filter: f.inGuids('leadid', part) })) byId.set(String(r.leadid).toLowerCase(), toState(r));
+    });
+    const emails = [...new Set((scope.emails ?? []).map((e) => normalizeEmail(e)).filter((e): e is string => !!e))];
+    await mapLimit(chunk(emails, 50), CONCURRENCY, async (part) => {
+      for (const r of await this.dv.list('leads', { select, filter: f.anyOf('emailaddress1', part) })) byId.set(String(r.leadid).toLowerCase(), toState(r));
+    });
+    return [...byId.values()];
+  }
+
+  async writeLastContact(leadId: string, value: string): Promise<{ written: boolean; crmValue: string | null }> {
+    assertGuid(leadId, 'Lead-ID');
+    // Re-read with ETag right before the write; a concurrent change (412) → read again and decide again.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await this.dv.get('leads', leadId, ['kls_letzter_kontakt']);
+      if (!res) throw notFound('Lead nicht gefunden');
+      const current = str(res.row.kls_letzter_kontakt) ? new Date(res.row.kls_letzter_kontakt as string).toISOString() : null;
+      if (!isLaterContact(value, current)) return { written: false, crmValue: current };
+      try {
+        await this.dv.update('leads', leadId, { kls_letzter_kontakt: value }, { etag: res.etag });
+        invalidateLiveCrmCaches();
+        return { written: true, crmValue: value };
+      } catch (err) {
+        if (!(err instanceof ConcurrencyConflictError) || attempt === 2) throw err;
+      }
+    }
+    throw new Error('unreachable');
+  }
+
   async upsertBooking(booking: Booking, crmBookingId: string | null, actor: Actor): Promise<string> {
     const set = this.deps.config.live.bookingEntitySet;
     const body = bookingPayload(booking);

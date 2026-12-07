@@ -65,6 +65,13 @@ describe('config – live integrations', () => {
     expect(problemsOf({ ...entra, ENTRA_SCOPES: 'openid api://x/access_as_user', ENTRA_DELEGATED_FLOW: 'obo' })).toEqual([]);
   });
 
+  it('SSO login needs a certificate or a secret (certificate preferred, INTENT V2.3)', () => {
+    const sso = { ...base, AUTH_MODE: 'entra', TOKEN_ENC_KEY: Buffer.alloc(32, 1).toString('base64'), ENTRA_TENANT_ID: live.ENTRA_TENANT_ID, ENTRA_CLIENT_ID: live.ENTRA_CLIENT_ID };
+    expect(problemsOf(sso).join()).toMatch(/Zertifikat\) oder ENTRA_CLIENT_SECRET fehlt \(Anmeldung\)/);
+    expect(problemsOf({ ...sso, ENTRA_CLIENT_SECRET: 'secret' })).toEqual([]);
+    expect(problemsOf({ ...sso, ENTRA_CLIENT_CERT: 'garbage', ENTRA_CLIENT_KEY: 'garbage' }).join()).toMatch(/kein gültiges PEM/);
+  });
+
   it('production outside Prod with live calendar needs MAIL_TEST_RECIPIENT (no Teams invitations to customers)', () => {
     const prod = {
       ...live,
